@@ -1,7 +1,7 @@
 """The account holder's residency history, and day counting over it.
 
 Used for discount apportionment (s115-105, s115-115), disregarding gains (s855-10) and
-indexation (s114-25). With no periods declared the basis is `LEGACY`: the flat discount,
+indexation (s960-275(1D)). With no periods declared the basis is `LEGACY`: the flat discount,
 reported as an assumption. Declaring periods switches it to `DIVISION_115`.
 """
 
@@ -131,18 +131,6 @@ def days_not_resident(account: 'Account | None', start: date | None, end: date |
     return _inclusive_days(start, end) - resident_days(account, start, end, declared=declared)
 
 
-def has_non_resident_days_after_cutoff(account: 'Account | None', start: date | None, end: date | None,
-                                       declared: Periods | None = None) -> bool:
-    """The s115-105(2)(e) test: any foreign or temporary day in [start, end] after 8 May 2012.
-
-    Tests the whole ownership period, so a returned expatriate stays caught.
-    """
-    if start is None or end is None:
-        return False
-    window_start = max(start, APPORTIONMENT_START_DATE + timedelta(days=1))
-    return non_resident_days(account, window_start, end, declared=declared) > 0
-
-
 def first_departure(account: 'Account | None', declared: Periods | None = None) -> 'ResidencyPeriod | None':
     """The first non-resident period that follows a resident one (a departure), or None."""
     if declared is None:
@@ -187,7 +175,7 @@ def coverage_problems(account: 'Account | None', declared: Periods | None = None
     if last.end_date is not None and last.end_date < reporting_date():
         problems.append(
             f'Residency is declared only up to {last.end_date.isoformat()}. The days since '
-            f'count as not resident: they deny indexation and reduce the discount. Add a '
+            f'count as not resident: they reduce indexation and the discount. Add a '
             f'period for where you have been resident since.')
 
     return problems

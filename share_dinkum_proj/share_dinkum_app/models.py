@@ -1632,7 +1632,8 @@ class Buy(Trade):
         from a start-up's options, counted from when the options were (s115-30(1) item 9A).
 
         Item 9A reaches the discount and its residency apportionment (ss 115-25, 115-105 to
-        115-115) and the 2027 residency test (s114-25(4)), not the 2027 split or indexation.
+        115-115). The 2027 residency tests count from it too (s112-190, for s112-155(1)(d) and
+        s960-275(1D)); the dates of the 2027 split and of indexation stay the buy's.
         """
         exercise = self.exercise if self.exercise_id is not None else None
         if (exercise is not None and exercise.cost_base_basis == CostBaseBasis.START_UP

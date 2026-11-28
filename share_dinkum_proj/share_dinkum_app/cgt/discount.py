@@ -4,10 +4,11 @@
   trust, a third for a complying super fund, none for a company.
 * It is apportioned for days as a foreign or temporary resident after 8 May 2012
   (s115-105, s115-115). Days no residency period covers count as not resident too.
-* From 1 July 2027, Act No. 49 of 2026 ends the 50% for individuals and trusts
-  (s115-100(aa), (ab)) and adds s115-100(f), 0% where no other paragraph applies. Whether
-  a discount apportioned under s115-105 and s115-115, both unamended, survives that is not
-  settled. It is applied here, and the CGT schedule warns that it is unsettled.
+* An individual's or trust's gain from a CGT event on or after 1 July 2027 has none: Act No. 49
+  of 2026 ends the 50% (s115-100(aa), (ab), (f)), and Schedule 4 of Treasury Laws Amendment
+  (Tax Reform No. 3) 2026 makes the apportioned rate 0% too (s115-115(1A)). The 2027 code in
+  `events` applies that. A gain deferred from 30 June 2027 keeps its discount, apportioned to
+  that day.
 """
 
 from datetime import timedelta
@@ -130,13 +131,18 @@ def apportionment_fraction(account: 'Account | None', purchase_date: date | None
 
 
 def discount_percentage(purchase_date: date | None, sale_date: date | None, account: 'Account | None' = None,
-                        declared: residency.Periods | None = None) -> Decimal:
+                        declared: residency.Periods | None = None,
+                        eligibility_date: date | None = None) -> Decimal:
     """The fraction of a gain the discount removes, as a Decimal (0.5 is half).
 
     Zero if not held long enough. Otherwise the taxpayer type's rate, apportioned only if
     residency is declared and some day after 8 May 2012 was abroad or undeclared.
+
+    The 12 months run to `eligibility_date` if given, and the apportionment still to
+    `sale_date`: a gain deferred from 30 June 2027 is tested at the real sale (s112-160(3)(c))
+    but made on the day of the deemed one (s112-160(3)(a)).
     """
-    if not is_discount_eligible(purchase_date, sale_date):
+    if not is_discount_eligible(purchase_date, eligibility_date or sale_date):
         return NO_DISCOUNT
 
     rate = base_rate(account)

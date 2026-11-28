@@ -6,8 +6,8 @@ are taxed, so a correction changes reports but not stored data.
 * Cost base: purchase, brokerage and cost base adjustments.
 * Division 115 discount by taxpayer type, apportioned for days abroad (s115-105).
 * Gains disregarded for foreign or temporary residents (s855-10, s768-915, s855-40(2)).
-* From 1 July 2027: CPI indexation (Division 114), the s112-155 deemed sale, and the
-  s102-5 statutory loss order.
+* From 1 July 2027: CPI indexation (Division 114), apportioned for days abroad
+  (s960-275(1E)), the s112-155 deemed sale, and the s102-5 statutory loss order.
 * The s102-5 method statement.
 
 With no residency declared, the flat discount applies and reports say so.

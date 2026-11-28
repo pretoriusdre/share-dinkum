@@ -5846,6 +5846,21 @@ class IndexationFactorTests(TestCase):
             cgt.indexation_factor(date(2027, 7, 1), date(2031, 2, 1)),
             Decimal('1.000'))
 
+    def test_a_resident_fraction_keeps_that_part_of_the_increase(self):
+        """s960-275(1E), to three places (s960-275(5))."""
+        for fraction, expected in [(Decimal('0.5'), '1.050'), (Decimal(1) / Decimal(3), '1.033'),
+                                   (Decimal('0'), '1.000'), (Decimal('1'), '1.100')]:
+            self.assertEqual(
+                cgt.indexation_factor(date(2027, 7, 1), date(2028, 8, 20), fraction=fraction),
+                Decimal(expected), fraction)
+
+    def test_a_resident_fraction_applies_to_each_adjustment_too(self):
+        cost_base = cgt.indexation.indexed_cost_base(
+            Money(Decimal('1000'), 'AUD'), date(2027, 7, 1), date(2028, 8, 20),
+            adjustments=[(date(2028, 6, 30), Money(Decimal('100'), 'AUD'))], fraction=Decimal('0.5'))
+        # 900 x 1.050, and 100 x 1.012 (half of the increase in 1.023).
+        self.assertEqual(cost_base, Money(Decimal('1046.200'), 'AUD'))
+
     def test_a_missing_quarter_raises_rather_than_defaulting(self):
         """A missing CPI quarter raises rather than defaulting."""
         with self.assertRaises(cgt.IndexationDataUnavailable) as caught:
@@ -5859,7 +5874,7 @@ class IndexationFactorTests(TestCase):
 
 
 class IndexationEligibilityTests(TransactionTestCase):
-    """s114-25: the testing period runs from the later of the cutover and acquisition."""
+    """s960-275(1D): the testing period runs from the later of the cutover and acquisition."""
 
     def setUp(self):
         self.account = create_account()
@@ -5873,13 +5888,23 @@ class IndexationEligibilityTests(TransactionTestCase):
         self.assertTrue(cgt.is_indexation_eligible(
             self.account, date(2020, 1, 15), date(2030, 1, 15)))
 
-    def test_one_week_abroad_inside_the_testing_period_denies_it_entirely(self):
-        """One week abroad in the testing period denies indexation entirely."""
+    def test_one_week_abroad_inside_the_testing_period_takes_that_weeks_share(self):
+        """s960-275(1E): resident days over all the days from the cutover."""
         declare(self.account, 'RESIDENT', date(2010, 1, 1), date(2020, 12, 31))
         declare(self.account, 'FOREIGN', date(2021, 1, 1), date(2026, 6, 30))
         declare(self.account, 'RESIDENT', date(2026, 7, 1), date(2028, 2, 29))
         declare(self.account, 'FOREIGN', date(2028, 3, 1), date(2028, 3, 7))
         declare(self.account, 'RESIDENT', date(2028, 3, 8))
+        self.assertTrue(cgt.is_indexation_eligible(
+            self.account, date(2020, 1, 15), date(2030, 1, 15)))
+        days = (date(2030, 1, 15) - date(2027, 7, 1)).days + 1
+        self.assertEqual(
+            cgt.indexation.resident_fraction(self.account, date(2020, 1, 15), date(2030, 1, 15)),
+            Decimal(days - 7) / Decimal(days))
+
+    def test_abroad_for_the_whole_testing_period_is_not_indexed(self):
+        declare(self.account, 'RESIDENT', date(2010, 1, 1), date(2027, 6, 30))
+        declare(self.account, 'FOREIGN', date(2027, 7, 1))
         self.assertFalse(cgt.is_indexation_eligible(
             self.account, date(2020, 1, 15), date(2030, 1, 15)))
 
@@ -5894,7 +5919,7 @@ class IndexationEligibilityTests(TransactionTestCase):
             self.account, date(2020, 1, 15), date(2030, 1, 15)))
 
     def test_a_company_or_super_fund_is_not_indexed(self):
-        """s110-36(1A) indexes only for Australian resident individuals and trusts."""
+        """s110-36(1A) indexes only for individuals and trusts."""
         declare(self.account, 'RESIDENT', date(2010, 1, 1))
         for taxpayer_type in ('COMPANY', 'SMSF'):
             self.account.taxpayer_type = taxpayer_type
@@ -5902,12 +5927,16 @@ class IndexationEligibilityTests(TransactionTestCase):
             self.assertFalse(cgt.is_indexation_eligible(
                 self.account, date(2020, 1, 15), date(2030, 1, 15)), taxpayer_type)
 
-    def test_a_trust_is_indexed(self):
-        declare(self.account, 'RESIDENT', date(2010, 1, 1))
+    def test_a_trust_is_indexed_whatever_the_residency(self):
+        """s960-275(1D) apportions only an individual's gain."""
         self.account.taxpayer_type = 'TRUST'
         self.account.save()
         self.assertTrue(cgt.is_indexation_eligible(
             self.account, date(2020, 1, 15), date(2030, 1, 15)))
+        declare(self.account, 'FOREIGN', date(2010, 1, 1))
+        self.assertEqual(
+            cgt.indexation.resident_fraction(self.account, date(2020, 1, 15), date(2030, 1, 15)),
+            Decimal('1'))
 
     def test_a_hold_under_twelve_months_is_not_indexed(self):
         """s114-10(1): the anniversary does not qualify, the day after does."""
@@ -5936,8 +5965,8 @@ class IndexationEligibilityTests(TransactionTestCase):
 
     def test_residency_alone_does_not_test_the_holding_period(self):
         declare(self.account, 'RESIDENT', date(2010, 1, 1))
-        self.assertTrue(cgt.indexation.residency_allows_indexation(
-            self.account, date(2027, 9, 1), date(2027, 10, 1)))
+        self.assertEqual(cgt.indexation.resident_fraction(
+            self.account, date(2027, 9, 1), date(2027, 10, 1)), Decimal('1'))
 
     def test_a_super_fund_keeps_its_third_after_the_cutover(self):
         """s115-100(b) is unchanged, so a complying fund's gain is discounted, not indexed."""
@@ -6028,18 +6057,29 @@ class DeemedSaleSplitTests(TransactionTestCase):
 
     def test_a_post_cutover_gain_not_indexed_has_no_factor(self):
         """Not 1.000, which would read as indexed with no inflation."""
-        # A week with no residency declared denies indexation without stopping the split.
+        # Abroad from the cutover: no share of the indexation is left.
         ResidencyPeriod.objects.filter(account=self.account).delete()
-        declare(self.account, 'RESIDENT', date(2010, 1, 1), date(2028, 2, 29))
-        declare(self.account, 'RESIDENT', date(2028, 3, 8))
+        declare(self.account, 'RESIDENT', date(2010, 1, 1), date(2027, 6, 30))
+        declare(self.account, 'FOREIGN', date(2027, 7, 1), i1=True)
         events = self._events()
         self.assertEqual(len(events), 2)
         post = events[1]
         self.assertEqual(post.slice, cgt.events.SLICE_POST_CUTOVER)
         self.assertIsNone(post.indexation_factor)
-        # Not indexed only because of the gap, so the figure is not final.
+        self.assertEqual(post.discount_percentage, Decimal('0'))
+        self.assertIsNone(post.pending_reason)
+
+    def test_an_undeclared_week_is_not_counted_as_resident_and_is_flagged(self):
+        ResidencyPeriod.objects.filter(account=self.account).delete()
+        declare(self.account, 'RESIDENT', date(2010, 1, 1), date(2028, 2, 29))
+        declare(self.account, 'RESIDENT', date(2028, 3, 8))
+        deferred, post = self._events()
+        # 417 days from the cutover, 7 of them undeclared: 1 + 0.1 x 410/417.
+        self.assertEqual(post.indexation_factor, Decimal('1.098'))
         self.assertEqual(post.pending_reason, cgt.events.PENDING_UNDECLARED_SPLIT_INDEXATION)
-        self.assertIsNone(events[0].pending_reason)
+        # The gap is after the deemed sale, so it does not touch the deferred gain.
+        self.assertEqual(deferred.discount_percentage, Decimal('0.5'))
+        self.assertIsNone(deferred.pending_reason)
 
     def test_the_post_cutover_gain_is_indexed_and_undiscounted(self):
         """The post-cutover slice is indexed and gets no discount (s110-36(1A), s115-20)."""
@@ -6200,8 +6240,8 @@ class CutoverAdjustmentSliceTests(TransactionTestCase):
 
 
 class PostCutoverUndeclaredGapTests(TransactionTestCase):
-    """An asset bought from 1 July 2027, with residency undeclared for some days held: the
-    figure turns on what those days were, so it is left as it was and marked as not final."""
+    """An asset bought from 1 July 2027 by someone not resident every day it was held: indexed for
+    the share of days resident, with no discount, and not final while some days are undeclared."""
 
     def setUp(self):
         load_test_cpi()
@@ -6219,29 +6259,30 @@ class PostCutoverUndeclaredGapTests(TransactionTestCase):
                             total_brokerage=Money(Decimal('0'), 'AUD'), strategy='FIFO')
         return cgt.disposal_events(self.account)[0]
 
-    def test_an_undeclared_gap_is_flagged_and_the_figure_left_as_it_was(self):
+    def test_an_undeclared_gap_is_not_counted_as_resident_and_is_flagged(self):
         declare(self.account, 'RESIDENT', date(2010, 1, 1), date(2028, 2, 29))
         declare(self.account, 'RESIDENT', date(2028, 4, 1))
 
         event = self.event_for(date(2027, 9, 1))
 
-        self.assertEqual(event.discount_percentage,
-                         cgt.discount_percentage(date(2027, 9, 1), date(2029, 1, 15), self.account))
-        self.assertGreater(event.discount_percentage, Decimal('0'))
-        self.assertEqual(event.method, cgt.events.METHOD_DISCOUNT)
-        self.assertIsNone(event.indexation_factor)
+        self.assertEqual(event.discount_percentage, Decimal('0'))
+        self.assertEqual(event.method, cgt.events.METHOD_OTHER)
+        # 503 days held, 31 of them undeclared: 1 + 0.15 x 472/503.
+        self.assertEqual(event.indexation_factor, Decimal('1.141'))
         self.assertEqual(event.pending_reason, cgt.events.PENDING_UNDECLARED_INDEXATION)
         self.assertTrue(cgt.build_schedule(self.account, 'FY2028/29').is_draft)
 
-    def test_a_foreign_stay_is_left_for_the_advice_on_s115_105(self):
+    def test_a_foreign_stay_takes_its_share_of_the_indexation(self):
+        """s960-275(1E), and no apportioned discount from 1 July 2027 (s115-115(1A))."""
         declare(self.account, 'RESIDENT', date(2010, 1, 1), date(2028, 2, 29))
         declare(self.account, 'FOREIGN', date(2028, 3, 1), date(2028, 3, 31))
         declare(self.account, 'RESIDENT', date(2028, 4, 1))
 
         event = self.event_for(date(2027, 9, 1))
 
-        self.assertNotEqual(event.pending_reason, cgt.events.PENDING_UNDECLARED_INDEXATION)
-        self.assertGreater(event.discount_percentage, Decimal('0'))
+        self.assertEqual(event.indexation_factor, Decimal('1.141'))
+        self.assertEqual(event.discount_percentage, Decimal('0'))
+        self.assertIsNone(event.pending_reason)
 
     def test_resident_every_day_is_indexed(self):
         declare(self.account, 'RESIDENT', date(2010, 1, 1))
@@ -6409,14 +6450,11 @@ class StatementCurrencyTests(TransactionTestCase):
         self.assertTrue(any('its lines are in AUD, USD' in w for w in schedule.warnings), schedule.warnings)
 
 
-class ReturnedExpatIndexationTests(TransactionTestCase):
-    """A returned expatriate gets no deemed sale and no discount, only indexation from 2027.
-
-    s112-155(1)(d) denies the split; s114-25 then allows indexation, and s115-20 removes
-    the discount.
-    """
+class MixedResidencyCutoverTests(TransactionTestCase):
+    """s112-155(1)(d): resident at any time while holding is enough for the deemed sale."""
 
     def setUp(self):
+        # Bought abroad on 15 January 2020, back from 2021, sold 20 August 2028.
         self.data = create_cutover_portfolio()
         self.account = self.data['account']
         declare(self.account, 'RESIDENT', date(2010, 1, 1), date(2014, 12, 31))
@@ -6424,79 +6462,90 @@ class ReturnedExpatIndexationTests(TransactionTestCase):
         declare(self.account, 'RESIDENT', date(2021, 1, 1))
         enable_2027_regime(self)
 
-    def test_there_is_no_deemed_sale(self):
-        applies, reason = cgt.deemed_sale_applies(
-            self.account, date(2020, 1, 15), date(2028, 8, 20))
-        self.assertFalse(applies)
-        self.assertIn('s112-155(1)(d)', reason)
+    def _portfolio(self, suffix, *periods, **kwargs):
+        data = create_cutover_portfolio(suffix=suffix, **kwargs)
+        for status, start, end in periods:
+            declare(data['account'], status, start, end, i1=True if status == 'FOREIGN' else None)
+        return enable_2027_regime(self, data['account'])
 
-    def test_the_gain_stays_a_single_row(self):
-        events = cgt.disposal_events(self.account)
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0].slice, cgt.events.SLICE_WHOLE)
+    def test_a_returned_expatriate_is_split(self):
+        deferred, post = cgt.disposal_events(self.account)
+        self.assertEqual(deferred.slice, cgt.events.SLICE_PRE_CUTOVER)
+        self.assertEqual(post.slice, cgt.events.SLICE_POST_CUTOVER)
+        self.assertIsNone(deferred.pending_reason)
+        self.assertIsNone(post.pending_reason)
 
-    def test_indexation_applies_and_takes_the_discount_with_it(self):
-        event = cgt.disposal_events(self.account)[0]
-        self.assertEqual(event.indexation_factor, Decimal('1.100'))
-        # The whole original cost base indexed, not a 2027 market value.
-        self.assertEqual(event.cost_base, Money(Decimal('11021.945'), 'AUD'))
+    def test_the_deferred_discount_is_apportioned_to_30_june_2027(self):
+        deferred, _post = cgt.disposal_events(self.account)
+        fraction = cgt.apportionment_fraction(self.account, date(2020, 1, 15), date(2027, 6, 30))
+        self.assertLess(fraction, Decimal('1'))
+        self.assertEqual(deferred.discount_percentage, Decimal('0.5') * fraction)
+
+    def test_the_part_after_is_indexed_in_full_with_no_discount(self):
+        _deferred, post = cgt.disposal_events(self.account)
+        self.assertEqual(post.indexation_factor, Decimal('1.100'))
+        self.assertEqual(post.cost_base, Money(Decimal('16500.000'), 'AUD'))
+        self.assertEqual(post.discount_percentage, Decimal('0'))
+
+    def test_leaving_after_30_june_2027_keeps_the_whole_deferred_discount(self):
+        account = self._portfolio(
+            'left', ('RESIDENT', date(2010, 1, 1), date(2027, 12, 31)), ('FOREIGN', date(2028, 1, 1), None))
+
+        deferred, post = cgt.disposal_events(account)
+
+        self.assertEqual(deferred.discount_percentage, Decimal('0.5'))
+        # 184 resident days of the 417 from the cutover: 1 + 0.1 x 184/417.
+        self.assertEqual(post.indexation_factor, Decimal('1.044'))
+        self.assertEqual(post.discount_percentage, Decimal('0'))
+
+    def test_never_resident_while_holding_is_not_split_and_has_no_discount(self):
+        account = self._portfolio('never', ('FOREIGN', date(2010, 1, 1), None))
+
+        self.assertEqual(
+            cgt.deemed_sale_applies(account, date(2020, 1, 15), date(2028, 8, 20)), (False, None))
+        [event] = cgt.disposal_events(account)
         self.assertEqual(event.discount_percentage, Decimal('0'))
         self.assertEqual(event.method, cgt.events.METHOD_OTHER)
+        self.assertIsNone(event.indexation_factor)
 
-    def test_each_adjustment_is_indexed_from_its_own_quarter(self):
-        """One before the cutover is indexed from July 2027, one after from its year end."""
-        data = create_cutover_portfolio(suffix='adj', adjustments=[
-            (date(2026, 6, 30), '200'), (date(2028, 6, 30), '-500')])
-        declare(data['account'], 'RESIDENT', date(2010, 1, 1), date(2014, 12, 31))
-        declare(data['account'], 'FOREIGN', date(2015, 1, 1), date(2020, 12, 31))
-        declare(data['account'], 'RESIDENT', date(2021, 1, 1))
-        enable_2027_regime(self, data['account'])
+    def test_days_not_declared_that_could_change_the_answer_are_flagged(self):
+        account = self._portfolio('gap', ('FOREIGN', date(2019, 1, 1), date(2027, 12, 31)))
 
-        event = cgt.disposal_events(data['account'])[0]
+        applies, reason = cgt.deemed_sale_applies(account, date(2020, 1, 15), date(2028, 8, 20))
+
+        self.assertFalse(applies)
+        self.assertEqual(reason, cgt.cutover.PENDING_UNDECLARED_OWNERSHIP)
+
+    def test_residency_can_be_counted_from_an_earlier_day(self):
+        """s112-190: start-up shares are taken to be acquired with their options."""
+        account = self._portfolio(
+            'startup', ('RESIDENT', date(2010, 1, 1), date(2021, 6, 30)), ('FOREIGN', date(2021, 7, 1), None))
+        dates = (date(2023, 1, 1), date(2028, 8, 20))
+
+        self.assertFalse(cgt.deemed_sale_applies(account, *dates)[0])
+        self.assertTrue(cgt.deemed_sale_applies(account, *dates, testing_from=date(2021, 1, 1))[0])
+
+    def test_a_trust_is_split_with_no_residency_declared(self):
+        """s112-165 has no residency test."""
+        account = create_cutover_portfolio(suffix='trust')['account']
+        account.taxpayer_type = 'TRUST'
+        enable_2027_regime(self, account)
+
+        deferred, post = cgt.disposal_events(account)
+
+        self.assertEqual(deferred.slice, cgt.events.SLICE_PRE_CUTOVER)
+        self.assertEqual(post.indexation_factor, Decimal('1.100'))
+
+    def test_an_unsplit_row_indexes_each_adjustment_from_its_own_quarter(self):
+        account = self._portfolio(
+            'after', ('RESIDENT', date(2010, 1, 1), None), buy_date=date(2027, 9, 1),
+            sell_date=date(2028, 9, 20), adjustments=[(date(2028, 6, 30), '-500')])
+
+        [event] = cgt.disposal_events(account)
 
         self.assertEqual(event.indexation_factor, Decimal('1.100'))
-        # (10,019.95 + 200) x 1.100 - 500 x 1.023.
-        self.assertEqual(event.cost_base, Money(Decimal('10730.445'), 'AUD'))
-
-    def test_the_report_explains_it_rather_than_leaving_it_to_be_discovered(self):
-        event = cgt.disposal_events(self.account)[0]
-        self.assertIn('s115-105 applies', event.pending_reason)
-
-    def test_the_explanation_says_what_was_done(self):
-        """Indexed with no discount, not the apportioned discount the other case gets."""
-        reason = cgt.disposal_events(self.account)[0].pending_reason
-        self.assertIn('indexed from then', reason)
-        self.assertNotIn('no indexation', reason)
-
-    def test_returning_after_the_cutover_keeps_an_apportioned_discount_instead(self):
-        """Not resident every day since 1 July 2027, so s114-25 denies indexation."""
-        data = create_cutover_portfolio(suffix='late')
-        declare(data['account'], 'RESIDENT', date(2010, 1, 1), date(2014, 12, 31))
-        declare(data['account'], 'FOREIGN', date(2015, 1, 1), date(2027, 12, 31))
-        declare(data['account'], 'RESIDENT', date(2028, 1, 1))
-        enable_2027_regime(self, data['account'])
-
-        event = cgt.disposal_events(data['account'])[0]
-
-        self.assertGreater(event.discount_percentage, Decimal('0'))
-        self.assertIn('no indexation', event.pending_reason)
-
-    def test_they_are_worse_off_than_if_they_had_never_left(self):
-        """A returned expatriate is worse off than if they had never left."""
-        caught = cgt.disposal_events(self.account)[0]
-
-        never_left = create_cutover_portfolio(suffix='b')
-        declare(never_left['account'], 'RESIDENT', date(2010, 1, 1))
-        # The setting is per portfolio now, so a second one built here needs it too. The
-        # module constant it replaced covered every account at once.
-        enable_2027_regime(self, never_left['account'])
-        deferred, post = cgt.disposal_events(never_left['account'])
-
-        taxed_if_caught = caught.capital_gain.amount
-        taxed_if_not = (
-            deferred.capital_gain.amount * (Decimal('1') - deferred.discount_percentage)
-            + post.capital_gain.amount)
-        self.assertGreater(taxed_if_caught, taxed_if_not)
+        # 10,019.95 x 1.100 - 500 x 1.023.
+        self.assertEqual(event.cost_base, Money(Decimal('10510.445'), 'AUD'))
 
 
 class CutoverValuationTests(TransactionTestCase):
@@ -6735,46 +6784,31 @@ class CapitalGainScheduleTests(TransactionTestCase):
         self.assertNotIn('the only reason their gains are disregarded', cleared)
 
 
-class UnsettledForeignResidentDiscountTests(TransactionTestCase):
-    """The Act leaves open whether a discount apportioned under s115-115 survives 2027.
+class ForeignResidentDiscountAfterCutoverTests(TransactionTestCase):
+    """s115-115(1A): no discount from 1 July 2027. The deferred gain keeps its apportioned one."""
 
-    s115-100(aa) ends the 50% for events from 1 July 2027 and new (f) sets 0% where nothing
-    else applies, but s115-105 and s115-115 are unamended. The schedule applies the
-    apportioned discount and says it is unsettled.
-    """
-
-    def _warnings(self, *periods, regime=False):
+    def _account(self, i1):
         data = create_cutover_portfolio()  # bought 15 January 2020, sold 20 August 2028
-        for status, start, end, i1 in periods:
-            declare(data['account'], status, start, end, i1=i1)
-        if regime:
-            enable_2027_regime(self, data['account'])
-        return cgt.build_schedule(data['account'], 'FY2028/29').warnings
+        declare(data['account'], 'RESIDENT', date(2010, 1, 1), date(2021, 6, 30))
+        declare(data['account'], 'FOREIGN', date(2021, 7, 1), None, i1=i1)
+        return enable_2027_regime(self, data['account'])
 
-    def _flagged(self, warnings):
-        return [w for w in warnings if 's115-100(f)' in w]
+    def test_only_the_gain_to_30_june_2027_is_discounted(self):
+        account = self._account(i1=True)
 
-    def test_a_foreign_residents_sale_after_the_cutover_is_flagged(self):
-        flagged = self._flagged(self._warnings(
-            ('RESIDENT', date(2010, 1, 1), date(2021, 6, 30), None),
-            ('FOREIGN', date(2021, 7, 1), None, True)))
-        self.assertEqual(len(flagged), 1)
-        self.assertIn('CUT', flagged[0])
+        deferred, post = cgt.disposal_events(account)
 
-    def test_it_is_flagged_whether_or_not_the_2027_regime_is_modelled(self):
-        self.assertTrue(self._flagged(self._warnings(
-            ('RESIDENT', date(2010, 1, 1), date(2021, 6, 30), None),
-            ('FOREIGN', date(2021, 7, 1), None, True), regime=True)))
+        fraction = cgt.apportionment_fraction(account, date(2020, 1, 15), date(2027, 6, 30))
+        self.assertEqual(deferred.discount_percentage, Decimal('0.5') * fraction)
+        self.assertEqual(post.discount_percentage, Decimal('0'))
+        self.assertIsNone(post.indexation_factor)
 
-    def test_a_resident_throughout_is_not_flagged(self):
-        self.assertFalse(self._flagged(self._warnings(
-            ('RESIDENT', date(2010, 1, 1), None, None))))
+    def test_a_disregarded_sale_disregards_the_deferred_gain_too(self):
+        """s112-160(8): with no election the shares are not TAP (s855-10)."""
+        events = cgt.disposal_events(self._account(i1=None))
 
-    def test_a_disregarded_gain_is_not_flagged(self):
-        """No election, so the parcel is not TAP and its gain is disregarded (s855-10)."""
-        self.assertFalse(self._flagged(self._warnings(
-            ('RESIDENT', date(2010, 1, 1), date(2021, 6, 30), None),
-            ('FOREIGN', date(2021, 7, 1), None, None))))
+        self.assertEqual(len(events), 2)
+        self.assertTrue(all(event.is_disregarded for event in events))
 
 
 class StatutoryLossOrderingTests(TransactionTestCase):

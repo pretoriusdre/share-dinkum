@@ -9,8 +9,11 @@ s112-155(2) deems an asset held across the cutover sold on 30 June 2027 and reac
 * Market value or the statutory apportionment is chosen at lodgment for the year of sale
   (s103-25, s112-155(4)).
 
-s112-155(1)(d) denies the deemed sale to anyone s115-105 applies to: a foreign or temporary
-resident at any time during ownership after 8 May 2012, including returned expatriates.
+s112-155(1)(d), as replaced by Schedule 4 of Treasury Laws Amendment (Tax Reform No. 3) 2026:
+an individual gets the deemed sale if they were an Australian resident, not temporary, at any
+time while holding the asset. A trust needs no residency (s112-165). Where s115-105 applies to
+the holder, the discount is apportioned on the deferred gain and nil from the cutover
+(s115-115(1A)).
 """
 
 from datetime import date, timedelta
@@ -43,29 +46,23 @@ PENDING_UNDECLARED_RESIDENCY = (
     'Residency has not been declared, and s112-155(1)(d) turns on it. Until it is, this is '
     'reported under the pre-cutover rules.'
 )
-PENDING_S115_105 = (
-    'No deemed sale on 1 July 2027: s112-155(1)(d) denies it because s115-105 applies to '
-    'this holder, who was a foreign or temporary resident at some point after 8 May 2012. '
-    'The whole gain stays a single gain, with an apportioned discount and no indexation.'
-)
-#: The same refusal, for a holder resident every day since 1 July 2027 (s114-25), whose gain
-#: is therefore indexed, and loses the discount entirely (s115-20).
-PENDING_S115_105_INDEXED = (
-    'No deemed sale on 1 July 2027: s112-155(1)(d) denies it because s115-105 applies to '
-    'this holder, who was a foreign or temporary resident at some point after 8 May 2012. '
-    'Resident every day since 1 July 2027, so the whole cost base is indexed from then '
-    '(s114-25), and a gain on an indexed cost base gets no discount at all (s115-20), '
-    'including on the growth before 2027.'
+PENDING_UNDECLARED_OWNERSHIP = (
+    'No day this was held is declared as Australian residency, but some days are not declared '
+    'at all, and s112-155(1)(d) turns on them. Until the gap in the residency history is '
+    'filled, this is not split at 1 July 2027.'
 )
 
 
 def deemed_sale_applies(account: 'Account | None', acquisition_date: date | None, event_date: date | None,
-                        declared: residency.Periods | None = None) -> tuple[bool, str | None]:
-    """Return `(applies, reason)`: whether s112-155 splits this disposal.
+                        declared: residency.Periods | None = None,
+                        testing_from: date | None = None) -> tuple[bool, str | None]:
+    """Return `(applies, reason)`: whether s112-155, or s112-165 for a trust, splits this disposal.
 
-    Not for a holding wholly on one side of the cutover, a company or super fund, or
-    anyone abroad after 8 May 2012 during ownership. `reason` explains a refusal where
-    one needs explaining, otherwise None.
+    An individual must have been an Australian resident, not temporary, at some time while
+    holding the asset (s112-155(1)(d)), counted from `testing_from` if given: start-up shares
+    are taken to be acquired with their options (s112-190). A trust needs no residency
+    (s112-165). Never for a company or super fund, or a holding wholly on one side of the
+    cutover. `reason` is given where residency still to be declared could change the answer.
     """
     if acquisition_date is None or event_date is None:
         return False, None
@@ -73,23 +70,27 @@ def deemed_sale_applies(account: 'Account | None', acquisition_date: date | None
         # Wholly on one side of the cutover, so there is nothing to split.
         return False, None
 
+    taxpayer_type = discount_module.taxpayer_type_of(account)
+    if taxpayer_type == TaxpayerType.TRUST:
+        return True, None
+
     if declared is None:
         declared = residency.periods(account)
     if not declared:
         return False, PENDING_UNDECLARED_RESIDENCY
 
-    if discount_module.taxpayer_type_of(account) in (
-            TaxpayerType.COMPANY, TaxpayerType.SMSF):
-        # s112-155 is headed "Australian resident individuals" and works by preserving a
-        # discount entitlement. An entity that never had the 50% discount has nothing to
-        # preserve.
+    if taxpayer_type in (TaxpayerType.COMPANY, TaxpayerType.SMSF):
+        # s112-155 is for individuals and works by preserving a discount entitlement. An
+        # entity that never had the 50% discount has nothing to preserve.
         return False, None
 
-    if residency.has_non_resident_days_after_cutoff(
-            account, acquisition_date, event_date, declared=declared):
-        return False, PENDING_S115_105
-
-    return True, None
+    counts = residency.days_by_status(
+        account, testing_from or acquisition_date, event_date, declared=declared)
+    if counts.get(residency.RESIDENT, 0):
+        return True, None
+    if counts.get(None, 0):
+        return False, PENDING_UNDECLARED_OWNERSHIP
+    return False, None
 
 
 def deemed_reset_dates(account: 'Account | None', declared: residency.Periods | None = None) -> list[tuple[date, str]]:

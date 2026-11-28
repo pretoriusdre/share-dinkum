@@ -368,15 +368,15 @@ def _exercise_events(whole: CGTEvent, allocation: 'SellAllocation', account: 'Ac
         return []
     parcel = allocation.parcel
     applies, reason = cutover_module.deemed_sale_applies(
-        account, parcel.buy.acquired_for_cgt, sell.date, declared=declared)
+        account, parcel.buy.acquired_for_cgt, sell.date, declared=declared,
+        testing_from=parcel.buy.discount_counted_from)
     # A row with no gain, saying why the figure is not known, as a share sale has.
     unknown = replace(whole, slice=SLICE_PRE_CUTOVER, sale_date=cutover_module.DEEMED_SALE_DATE,
                       gain_category=_gain_category(sell.instrument, deferred=True))
     if not applies:
-        # Undeclared residency leaves open whether the options were deemed sold.
-        if reason == cutover_module.PENDING_UNDECLARED_RESIDENCY:
-            return [replace(unknown, pending_reason=reason)]
-        return []
+        # A reason means residency still to be declared leaves open whether the options were
+        # deemed sold.
+        return [replace(unknown, pending_reason=reason)] if reason else []
     market_value, _source = parcel.market_value_at(
         cutover_module.DEEMED_SALE_DATE, purpose=cutover_module.PURPOSE_CUTOVER)
     if market_value is None:
@@ -384,7 +384,8 @@ def _exercise_events(whole: CGTEvent, allocation: 'SellAllocation', account: 'Ac
             instrument=sell.instrument.name, day=cutover_module.DEEMED_SALE_DATE.isoformat()))]
     market_value = _money(market_value * share_of_parcel(parcel, allocation.quantity))
     deferred, _post = _split_events(
-        whole, parcel.buy, sell.date, sell.instrument, market_value, False, [])
+        whole, parcel.buy, sell.date, sell.instrument, market_value, False, [],
+        account=account, declared=declared)
     return [deferred]
 
 
@@ -416,10 +417,9 @@ def _option_element(parcel: 'Parcel', quantity: Decimal, account: 'Account | Non
     applies, reason = cutover_module.deemed_sale_applies(
         account, option_buy.date, buy.date, declared=declared)
     if not applies:
-        # Undeclared residency leaves open whether the options were deemed sold, and so which
-        # figure is right.
-        pending = reason if reason == cutover_module.PENDING_UNDECLARED_RESIDENCY else None
-        return _OptionElement(stored, stored, option_buy.date, pending)
+        # A reason means residency still to be declared leaves open whether the options were
+        # deemed sold, and so which figure is right.
+        return _OptionElement(stored, stored, option_buy.date, reason)
 
     # The share of the buy's options in these units: the buy's units are today's, after splits.
     fraction = quantity / (buy.quantity * parcel.cumulative_split_multiplier)
@@ -471,12 +471,13 @@ def _apply_cutover(whole: CGTEvent, parcel: 'Parcel', quantity: Decimal, sale_da
     buy = parcel.buy
     acquired = buy.acquired_for_cgt
 
-    held_twelve_months = indexation_module.held_twelve_months(acquired, sale_date)
     indexation_eligible = indexation_module.is_indexation_eligible(
         account, acquired, sale_date, declared=declared, testing_from=buy.discount_counted_from)
+    fraction = indexation_module.resident_fraction(
+        account, buy.discount_counted_from, sale_date, declared=declared)
 
     applies, reason = cutover_module.deemed_sale_applies(
-        account, acquired, sale_date, declared=declared)
+        account, acquired, sale_date, declared=declared, testing_from=buy.discount_counted_from)
 
     if not applies:
         element = _option_element(parcel, quantity, account=account, declared=declared)
@@ -485,7 +486,8 @@ def _apply_cutover(whole: CGTEvent, parcel: 'Parcel', quantity: Decimal, sale_da
         event = _single_post_cutover_event(
             whole, buy, sale_date, instrument, indexation_eligible, reason,
             adjustments_by_year(parcel, quantity), account=account, declared=declared,
-            incurred=[(element.incurred, element.amount)] if element is not None else [])
+            incurred=[(element.incurred, element.amount)] if element is not None else [],
+            fraction=fraction)
         return [_with_pending(event, element.pending_reason if element is not None else None)]
 
     market_value, _source = parcel.market_value_at(
@@ -502,12 +504,10 @@ def _apply_cutover(whole: CGTEvent, parcel: 'Parcel', quantity: Decimal, sale_da
     market_value = _money(market_value * share_of_parcel(parcel, quantity))
     later_adjustments = adjustments_by_year(parcel, quantity, since=CGT_CUTOVER_DATE)
     deferred, post = _split_events(
-        whole, buy, sale_date, instrument, market_value, indexation_eligible, later_adjustments)
-    if held_twelve_months and not indexation_eligible and post.pending_reason is None:
-        # The split applies, so the taxpayer can be indexed and no day after the cutover is
-        # foreign or temporary: only an undeclared day can have denied it. A short hold is
-        # denied whatever the residency, so it is final.
-        post = replace(post, pending_reason=PENDING_UNDECLARED_SPLIT_INDEXATION)
+        whole, buy, sale_date, instrument, market_value, indexation_eligible, later_adjustments,
+        fraction=fraction, account=account, declared=declared)
+    if _indexation_turns_on_gap(account, buy, sale_date, declared):
+        post = _with_pending(post, PENDING_UNDECLARED_SPLIT_INDEXATION)
     return [deferred, post]
 
 
@@ -555,47 +555,64 @@ def _outcome(proceeds: Money, indexed_cost_base: Money, plain_cost_base: Money) 
     return zero, proceeds
 
 
+def _discount_ends(account: 'Account | None', declared: residency_module.Periods | None) -> bool:
+    """Whether a gain made from 1 July 2027 gets no discount (s115-100(f), s115-115(1A)).
+
+    A trust's, or an individual's with residency declared. A complying super fund keeps its
+    third. With no residency declared an individual's figure is left under the earlier rules,
+    which the schedule says.
+    """
+    taxpayer_type = discount_module.taxpayer_type_of(account)
+    if taxpayer_type == TaxpayerType.TRUST:
+        return True
+    if taxpayer_type in (TaxpayerType.COMPANY, TaxpayerType.SMSF):
+        return False
+    if declared is None:
+        declared = residency_module.periods(account)
+    return bool(declared)
+
+
 def _single_post_cutover_event(whole: CGTEvent, buy: 'Buy', sale_date: date, instrument: 'Instrument',
                                indexation_eligible: bool,
                                reason: str | None,
                                adjustments: list[indexation_module.Adjustment],
                                account: 'Account | None' = None,
                                declared: residency_module.Periods | None = None,
-                               incurred: list[indexation_module.Adjustment] | None = None) -> CGTEvent:
+                               incurred: list[indexation_module.Adjustment] | None = None,
+                               fraction: Decimal = Decimal('1')) -> CGTEvent:
     """A post-cutover disposal that s112-155 does not split.
 
-    If indexation is available it is mandatory (s110-36(1A)) and removes the discount
-    (s115-20). For a returned expatriate denied the split by s112-155(1)(d), that means no
-    discount and indexation only from 2027, so the row carries `reason` to explain it.
+    It has no discount (`_discount_ends`). If indexation is available it is mandatory
+    (s110-36(1A)), for the part residency leaves (`fraction`). `reason` is why the row is not
+    split, where that is not final.
 
     Each of `adjustments` is indexed from its own quarter, and each of `incurred` (the options
     exercised into the shares) from when it was paid (`indexed_cost_base`). The factor reported is
     the one for the rest of the cost base.
     """
     category = _gain_category(instrument)
+    if _discount_ends(account, declared):
+        whole = replace(whole, method=METHOD_OTHER, discount_percentage=Decimal('0'))
+    # A sale straddling the cutover is explained by `reason` instead.
+    gap = None
+    if buy.acquired_for_cgt >= CGT_CUTOVER_DATE and _indexation_turns_on_gap(account, buy, sale_date, declared):
+        gap = PENDING_UNDECLARED_INDEXATION
     if not indexation_eligible:
-        if _undeclared_days_alone_deny_indexation(account, buy, sale_date, declared):
-            # Undeclared days are missing data, not a residency status, and the figure differs
-            # with what they were. It is left as it was, and marked as not final.
-            return replace(whole, gain_category=category, pending_reason=PENDING_UNDECLARED_INDEXATION)
-        return replace(whole, gain_category=category, pending_reason=reason)
+        return _with_pending(replace(whole, gain_category=category, pending_reason=reason), gap)
 
     net_proceeds, plain_cost_base = whole.net_proceeds, whole.cost_base
     assert net_proceeds is not None and plain_cost_base is not None  # set on every disposal
     try:
-        factor = indexation_module.indexation_factor(buy.acquired_for_cgt, sale_date)
+        factor = indexation_module.indexation_factor(
+            buy.acquired_for_cgt, sale_date, fraction=fraction)
         indexed_cost_base = _money(cast(Money, indexation_module.indexed_cost_base(
             plain_cost_base, buy.acquired_for_cgt, sale_date, adjustments=adjustments,
-            incurred=incurred or ())))
+            incurred=incurred or (), fraction=fraction)))
     except indexation_module.IndexationDataUnavailable as exc:
         return replace(whole, gain_category=category, pending_reason=str(exc))
 
-    if reason == cutover_module.PENDING_S115_105:
-        # That message describes the other outcome, an apportioned discount unindexed.
-        reason = cutover_module.PENDING_S115_105_INDEXED
-
     gain, cost_base_used = _outcome(net_proceeds, indexed_cost_base, plain_cost_base)
-    return replace(
+    return _with_pending(replace(
         whole,
         cost_base=cost_base_used,
         capital_gain=gain,
@@ -607,65 +624,57 @@ def _single_post_cutover_event(whole: CGTEvent, buy: 'Buy', sale_date: date, ins
         indexation_factor=factor,
         gain_category=category,
         pending_reason=reason,
-    )
+    ), gap)
 
 
 #: Why a post-cutover acquisition's figure is not final while residency has a gap.
 PENDING_UNDECLARED_INDEXATION = (
     'Bought from 1 July 2027, and residency is not declared for every day held, so this figure '
-    'is not final. Resident on the missing days, the cost base is indexed and there is no '
-    'discount (s114-25, s115-100(aa)); foreign or temporary on them, it follows the treatment of '
-    "a foreign resident's discount after 2027, which is still to be confirmed. Until then it is "
-    'worked out as before. Fill the gap in the residency history to settle it.'
+    'is not final. Indexation is for the share of days resident (s960-275(1E)), and the '
+    'undeclared days are not counted as resident. Fill the gap in the residency history to '
+    'settle it.'
 )
 
 #: The same gap, for the part of a straddling disposal after the cutover.
 PENDING_UNDECLARED_SPLIT_INDEXATION = (
-    'Residency is not declared for every day held from 1 July 2027, so this figure is not '
-    'final. Resident on the missing days, this part is indexed (s114-25); foreign or temporary '
-    'on them, the sale is not split at 1 July 2027 (s115-105). Until then it is not indexed. '
-    'Fill the gap in the residency history to settle it.'
+    'Residency is not declared for every day held from 1 July 2027, so the part of this sale '
+    'after then is not final. Indexation is for the share of days resident (s960-275(1E)), and '
+    'the undeclared days are not counted as resident. Fill the gap in the residency history to '
+    'settle it.'
 )
 
 
-def _undeclared_days_alone_deny_indexation(account: 'Account | None', buy: 'Buy', sale_date: date,
-                                           declared: residency_module.Periods | None) -> bool:
-    """Whether an individual or trust's post-cutover acquisition misses indexation only for days
-    whose residency is not declared, with none foreign or temporary.
+def _indexation_turns_on_gap(account: 'Account | None', buy: 'Buy', sale_date: date,
+                             declared: residency_module.Periods | None) -> bool:
+    """Whether an individual's indexation would change with what undeclared days were.
 
-    Then the figure turns on what those days were, which the history does not say. A known
-    foreign or temporary day is the separate question of whether an apportioned discount
-    survives 2027, still waiting on advice.
-
-    Never for a hold under 12 months: that is denied indexation (s114-10(1)) and a discount
-    whatever the residency, so the figure is final.
+    Never for a hold under 12 months, which is not indexed (s114-10(1)) whatever the residency,
+    nor for a taxpayer whose indexation does not depend on it.
     """
-    acquired = buy.acquired_for_cgt
-    if acquired < CGT_CUTOVER_DATE:
+    if not indexation_module.held_twelve_months(buy.acquired_for_cgt, sale_date):
         return False
-    if not indexation_module.held_twelve_months(acquired, sale_date):
-        return False
-    if discount_module.taxpayer_type_of(account) not in (TaxpayerType.INDIVIDUAL, TaxpayerType.TRUST):
+    if discount_module.taxpayer_type_of(account) in (
+            TaxpayerType.COMPANY, TaxpayerType.SMSF, TaxpayerType.TRUST):
         return False
     if declared is None:
         declared = residency_module.periods(account)
     if not declared:
         return False
-    # The s114-25 testing period, which start-up shares begin at their grant (s114-25(4)).
+    # The s960-275(1D) period, which start-up shares may begin at their grant (s112-190).
     testing_from = max(CGT_CUTOVER_DATE, buy.discount_counted_from)
-    counts = residency_module.days_by_status(account, testing_from, sale_date, declared=declared)
-    return (counts.get(None, 0) > 0
-            and counts.get(residency_module.FOREIGN, 0) == 0
-            and counts.get(residency_module.TEMPORARY, 0) == 0)
+    return residency_module.undeclared_days(account, testing_from, sale_date, declared=declared) > 0
 
 
 def _split_events(whole: CGTEvent, buy: 'Buy', sale_date: date, instrument: 'Instrument',
                   market_value: Money, indexation_eligible: bool,
-                  later: list[indexation_module.Adjustment]) -> list[CGTEvent]:
+                  later: list[indexation_module.Adjustment], fraction: Decimal = Decimal('1'),
+                  account: 'Account | None' = None,
+                  declared: residency_module.Periods | None = None) -> list[CGTEvent]:
     """The deferred and post-cutover gains from an s112-155 deemed sale at `market_value`.
 
-    Before indexation they sum to the whole gain. The deferred slice keeps the discount; the
-    post-cutover slice is indexed and gets no discount.
+    Before indexation they sum to the whole gain. The deferred slice keeps the discount,
+    apportioned to 30 June 2027; the post-cutover slice is indexed, for the part residency
+    leaves (`fraction`), and gets no discount.
 
     `later` are the cost base adjustments for years after the cutover. They move from the
     deferred slice's cost base to the post-cutover one. The market value is indexed from
@@ -689,9 +698,11 @@ def _split_events(whole: CGTEvent, buy: 'Buy', sale_date: date, instrument: 'Ins
     indexed_reacquisition_cost = reacquisition_cost
     if indexation_eligible:
         try:
-            factor = indexation_module.indexation_factor(CGT_CUTOVER_DATE, sale_date)
+            factor = indexation_module.indexation_factor(
+                CGT_CUTOVER_DATE, sale_date, fraction=fraction)
             indexed_reacquisition_cost = _money(cast(Money, indexation_module.indexed_cost_base(
-                reacquisition_cost, CGT_CUTOVER_DATE, sale_date, adjustments=later)))
+                reacquisition_cost, CGT_CUTOVER_DATE, sale_date, adjustments=later,
+                fraction=fraction)))
         except indexation_module.IndexationDataUnavailable as exc:
             factor = None
             pending = str(exc)
@@ -719,6 +730,10 @@ def _split_events(whole: CGTEvent, buy: 'Buy', sale_date: date, instrument: 'Ins
         gross_gain=deferred_gain if deferred_gain.amount > 0 else _zero_like(deferred_gain),
         gross_loss=-deferred_gain if deferred_gain.amount < 0 else _zero_like(deferred_gain),
         method=METHOD_DISCOUNT if deferred_eligible else METHOD_OTHER,
+        # Made on the day of the deemed sale, so residency after it does not reduce the discount.
+        discount_percentage=discount_module.discount_percentage(
+            buy.discount_counted_from, cutover_module.DEEMED_SALE_DATE, account=account,
+            declared=declared, eligibility_date=sale_date),
         gain_category=_gain_category(instrument, deferred=True),
         indexation_factor=NO_INDEXATION,
     )
@@ -1126,14 +1141,12 @@ def discount_eligible_from(event: CGTEvent, account: 'Account | None' = None,
     The day after the purchase's 12-month anniversary. None for a post-cutover slice or an
     indexed gain, which get no discount however long they are held (s115-20, s115-100).
 
-    A whole post-cutover gain held under 12 months is not indexed yet. With `account`, it is None
-    too if the holder has been resident throughout (s114-25), since they are indexed once 12
-    months pass.
+    With `account` modelling the 2027 regime, it is None too for any other whole gain made from
+    1 July 2027 that gets no discount (`_discount_ends`). A deferred slice keeps its date.
     """
     if event.purchase_date is None or event.slice == SLICE_POST_CUTOVER or event.indexation_factor is not None:
         return None
-    if (account is not None and event.regime == REGIME_POST_CUTOVER and event.event_date is not None
-            and indexation_module.residency_allows_indexation(
-                account, event.purchase_date, event.event_date, declared=declared)):
+    if (account is not None and event.slice == SLICE_WHOLE and event.regime == REGIME_POST_CUTOVER
+            and models_2027_regime(account) and _discount_ends(account, declared)):
         return None
     return discount_module.twelve_month_anniversary(event.purchase_date) + timedelta(days=1)

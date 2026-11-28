@@ -128,7 +128,8 @@ when you received them, and exercise them with basis **START_UP**.
 The shares' cost base is as for ROLLOVER, but for the CGT discount they count as acquired when you
 received the options (s115-30(1) item 9A), so a sale 12 months after the grant gets the discount
 even if it is soon after the exercise. The CGT report shows that date as the purchase date. The
-1 July 2027 split and indexation still count from the exercise.
+1 July 2027 split and indexation still count from the exercise, though their residency tests count
+from when you received the options (s112-190).
 
 ### Options that lapse or are forfeited
 

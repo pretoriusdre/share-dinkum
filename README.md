@@ -141,6 +141,12 @@ CGT events from 1 July 2027. Turn on **Model 2027 regime** in the account's tax 
 them. A holding bought before and sold after 1 July 2027 is split: the discount on growth to
 30 June 2027, CPI indexation after.
 
+For time as a foreign or temporary resident, the app follows Schedule 4 of Treasury Laws Amendment
+(Tax Reform No. 3) Bill 2026, passed by both Houses in November 2026. An individual's holding is
+split if they were an Australian resident at any time while holding it. The discount on growth to
+30 June 2027 is reduced for time abroad up to that day. Growth from 1 July 2027 gets no discount,
+and indexation for the share of days resident.
+
 Eight tables support this: residency periods (discount apportionment, TAP / NTAP), instrument
 valuations (deemed disposals), managed fund attribution statements and their components, capital
 loss carry-forwards, CGT return snapshots and their rows, and CPI figures. Instruments also gain a

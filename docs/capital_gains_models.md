@@ -43,6 +43,11 @@ The CGT discount is not a flat 50%. Sections 115-105 and 115-115 reduce it in pr
 the days you spent as a foreign or temporary resident after 8 May 2012. Without this the
 application cannot work out the right discount for anyone who has lived abroad.
 
+From 1 July 2027 it also decides three things: whether a holding is split at that date (you were
+resident at some time while holding it, s112-155), how much indexation applies after it (the share
+of days you were resident, s960-275(1E)), and that a gain made from then has no discount
+(s115-115(1A)). A trust's split and indexation do not depend on it.
+
 **If you have always lived in Australia, add one row — Resident, starting on or before your
 earliest purchase, no end date — and every figure stays exactly as it is.** Resident days
 equal total days, so the apportionment cancels out. It costs you nothing and it turns the
@@ -169,13 +174,14 @@ instruments, or lodging.
 ### `CPIIndex`
 
 Quarterly Consumer Price Index, from ABS 6401.0 series A2325846C. From 1 July 2027 the CGT
-discount is replaced for resident individuals and trusts by indexing the cost base to
-inflation, and this is the index. National data, so it belongs to no portfolio.
+discount is replaced for individuals and trusts by indexing the cost base to inflation, and this
+is the index. National data, so it belongs to no portfolio.
 
 The cost base is indexed from the purchase, or 1 July 2027 if later. Each cost base adjustment
 is indexed separately, from the quarter it is made: the one holding its income year end, or the
-sale's if that comes first. Indexation needs a declared residency history with no foreign or
-temporary days from 1 July 2027 to the sale (s114-25).
+sale's if that comes first. An individual needs a declared residency history, and keeps the share
+of the indexation matching the days resident from 1 July 2027, or the purchase, to the sale
+(s960-275(1E)).
 
     uv run dev load_cpi cpi.csv
 

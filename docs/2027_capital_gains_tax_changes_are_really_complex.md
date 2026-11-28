@@ -1,5 +1,9 @@
 # The 2027 CGT changes are really complex
 
+> Written while the first Bill was before Parliament. It became law in June 2026, and Treasury Laws
+> Amendment (Tax Reform No. 3) Bill 2026 (passed by both Houses in November 2026) then added rules
+> for time abroad, trusts and more. For what the app does now, see the [changelog](../CHANGELOG.md).
+
 Here's a write-up about the complexity associated with the proposed CGT changes outlined in the [Treasury Laws Amendment (Tax Reform No. 1) Bill 2026](https://www.aph.gov.au/Parliamentary_Business/Bills_Legislation/Bills_Search_Results/Result?bId=r7493).
 
 ---

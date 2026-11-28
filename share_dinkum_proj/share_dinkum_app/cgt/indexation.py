@@ -4,8 +4,10 @@ Where available, indexation is mandatory (s110-36(1A)) and removes the discount 
 
 * s114-10(1): only an asset acquired at least 12 months before the event is indexed. A shorter
   hold gets neither indexation nor a discount, so the full gain is taxed.
-* s114-25: no foreign or temporary residency from the later of 1 July 2027 and acquisition
-  to the sale. Earlier residency is irrelevant.
+* s960-275(1D), (1E): an individual who was a foreign or temporary resident on some days from
+  the later of 1 July 2027 and acquisition to the sale keeps the share of the indexation that
+  the resident days are of all of them. Earlier residency is irrelevant. A trust is not
+  apportioned.
 * s960-275(1B): indexed only from the quarter starting 1 July 2027.
 * s114-15: a cost base adjustment is indexed from the quarter it is made, not with the rest
   of the cost base (`CGT_INDEX_COST_BASE_INCREASES` says whether an increase is indexed).
@@ -37,6 +39,9 @@ _FACTOR_PRECISION = Decimal('0.001')
 
 #: The minimum factor, so deflation never shrinks a cost base (s960-275(4)).
 _NO_INDEXATION = Decimal('1.000')
+
+#: All of the indexation: nothing apportioned away for residency.
+_WHOLE = Decimal('1')
 
 
 class IndexationDataUnavailable(Exception):
@@ -87,60 +92,61 @@ def held_twelve_months(acquisition_date: date | None, event_date: date | None) -
 def is_indexation_eligible(account: 'Account | None', acquisition_date: date | None, event_date: date | None,
                            declared: residency.Periods | None = None,
                            testing_from: date | None = None) -> bool:
-    """Whether a cost base is indexed: held 12 months (s114-10(1)) and resident throughout (s114-25).
+    """Whether a cost base is indexed at all: held 12 months (s114-10(1)), with some of the
+    indexation kept for residency (`resident_fraction`).
 
-    The residency test runs from `testing_from` if given: start-up shares take their options'
-    acquisition for it (s114-25(4), s115-30(1) item 9A), but not for the 12 months.
+    Residency is counted from `testing_from` if given: start-up shares are taken to be acquired
+    with their options (s112-190), but not for the 12 months.
     """
     return (held_twelve_months(acquisition_date, event_date)
-            and residency_allows_indexation(account, testing_from or acquisition_date, event_date,
-                                            declared=declared))
+            and resident_fraction(account, testing_from or acquisition_date, event_date,
+                                  declared=declared) > 0)
 
 
-def residency_allows_indexation(account: 'Account | None', acquisition_date: date | None, event_date: date | None,
-                                declared: residency.Periods | None = None) -> bool:
-    """The s114-25 test: resident every day from the later of 1 July 2027 and acquisition
-    to the event.
+def resident_fraction(account: 'Account | None', acquisition_date: date | None, event_date: date | None,
+                      declared: residency.Periods | None = None) -> Decimal:
+    """s960-275(1D), (1E): the part of the indexation that applies, from 0 to 1.
 
-    Any foreign, temporary or undeclared day denies it outright. False for events before
-    the cutover, with no residency declared, or for a company or super fund. It does not
-    test the holding period, which `held_twelve_months` does.
+    An individual keeps the share of the days from the later of 1 July 2027 and acquisition to
+    the event on which they were an Australian resident, not temporary. Undeclared days are not
+    counted as resident, as for the discount. A trust is not apportioned; a company or super
+    fund is not indexed (s110-36(1A)). Nil before the cutover or with no residency declared. It
+    does not test the holding period, which `held_twelve_months` does.
     """
+    nothing = Decimal('0')
     if event_date is None or event_date < CGT_CUTOVER_DATE:
-        return False
+        return nothing
 
-    if discount.taxpayer_type_of(account) in (TaxpayerType.COMPANY, TaxpayerType.SMSF):
-        # s110-36(1A) indexes only for Australian resident individuals and trusts. A company
-        # never had the discount it replaces, and a complying super fund keeps its third
-        # (s115-100(b), unamended).
-        return False
+    taxpayer_type = discount.taxpayer_type_of(account)
+    if taxpayer_type in (TaxpayerType.COMPANY, TaxpayerType.SMSF):
+        # A company never had the discount indexation replaces, and a complying super fund
+        # keeps its third (s115-100(b), unamended).
+        return nothing
+    if taxpayer_type == TaxpayerType.TRUST:
+        # s960-275(1D) is about the capital gain of an individual.
+        return _WHOLE
 
     if declared is None:
         declared = residency.periods(account)
     if not declared:
-        # Residency has not been declared, so the test cannot be passed. Indexation is not
-        # granted on an assumption: unlike the discount, there is no established prior
-        # behaviour to preserve here, and granting it would inflate a cost base.
-        return False
+        # Indexation is not granted on an assumption: it would inflate a cost base.
+        return nothing
 
     start = max(CGT_CUTOVER_DATE, acquisition_date or CGT_CUTOVER_DATE)
     if start > event_date:
-        return False
+        return nothing
 
-    counts = residency.days_by_status(account, start, event_date, declared=declared)
-    disqualifying = (
-        counts.get(residency.FOREIGN, 0)
-        + counts.get(residency.TEMPORARY, 0)
-        + counts.get(None, 0)
-    )
-    return disqualifying == 0
+    resident = residency.resident_days(account, start, event_date, declared=declared)
+    return Decimal(resident) / Decimal((event_date - start).days + 1)
 
 
-def indexation_factor(acquisition_date: date | None, event_date: date | None, method: str | None = None) -> Decimal:
+def indexation_factor(acquisition_date: date | None, event_date: date | None, method: str | None = None,
+                      fraction: Decimal = _WHOLE) -> Decimal:
     """The cost base growth factor from acquisition (no earlier than 1 July 2027) to the event.
 
     CPI ratio, or a flat annual rate if `method` is FLAT_RATE. Rounded to three places and
-    never below 1.
+    never below 1. A `fraction` below 1 keeps that part of the increase (`resident_fraction`,
+    s960-275(1E)), rounded again (s960-275(5)).
     """
     method = method or CGT_INDEXATION_METHOD
 
@@ -162,8 +168,11 @@ def indexation_factor(acquisition_date: date | None, event_date: date | None, me
                 f'derived from it.')
         factor = Decimal(end) / Decimal(start)
 
-    factor = Decimal(factor).quantize(_FACTOR_PRECISION, rounding=ROUND_HALF_UP)
-    return max(factor, _NO_INDEXATION)
+    factor = max(Decimal(factor).quantize(_FACTOR_PRECISION, rounding=ROUND_HALF_UP), _NO_INDEXATION)
+    if fraction >= _WHOLE:
+        return factor
+    apportioned = _WHOLE + (factor - _WHOLE) * fraction
+    return apportioned.quantize(_FACTOR_PRECISION, rounding=ROUND_HALF_UP)
 
 
 #: A cost base adjustment: the end of the income year it is for, and the signed amount.
@@ -176,7 +185,8 @@ def adjustment_made_on(year_end: date, event_date: date) -> date:
     return min(year_end, event_date)
 
 
-def indexed_adjustment(amount: Any, year_end: date, event_date: date, method: str | None = None) -> Any:
+def indexed_adjustment(amount: Any, year_end: date, event_date: date, method: str | None = None,
+                       fraction: Decimal = _WHOLE) -> Any:
     """`amount` indexed from the quarter the adjustment is made to the event.
 
     A decrease is indexed as a negative amount, so it takes off only the indexation from its
@@ -186,29 +196,31 @@ def indexed_adjustment(amount: Any, year_end: date, event_date: date, method: st
     if getattr(amount, 'amount', amount) > 0 and not constants.CGT_INDEX_COST_BASE_INCREASES:
         return amount
     factor = indexation_factor(
-        adjustment_made_on(year_end, event_date), event_date, method=method)
+        adjustment_made_on(year_end, event_date), event_date, method=method, fraction=fraction)
     return amount * factor
 
 
 def indexed_cost_base(cost_base: Any, acquisition_date: date | None, event_date: date,
                       adjustments: Sequence[Adjustment] = (), method: str | None = None,
-                      incurred: Sequence[Adjustment] = ()) -> Any:
+                      incurred: Sequence[Adjustment] = (), fraction: Decimal = _WHOLE) -> Any:
     """`cost_base` indexed to the event, each adjustment in it from its own quarter.
 
     The rest of the cost base is indexed from acquisition. `adjustments` are the ones
     included in `cost_base`. s960-275 indexes each element from when it was incurred, but
     a parcel's other elements are incurred at acquisition, except what the options exercised
     into shares cost: each of `incurred`, (day paid, amount), is indexed from its day
-    (s114-15(5)).
+    (s114-15(5)). `fraction` is the asset's, and applies to every factor.
     """
     if cost_base is None:
         return cost_base
     rest = cost_base
     for _day, amount in [*adjustments, *incurred]:
         rest = rest - amount
-    indexed = rest * indexation_factor(acquisition_date, event_date, method=method)
+    indexed = rest * indexation_factor(acquisition_date, event_date, method=method, fraction=fraction)
     for year_end, amount in adjustments:
-        indexed = indexed + indexed_adjustment(amount, year_end, event_date, method=method)
+        indexed = indexed + indexed_adjustment(
+            amount, year_end, event_date, method=method, fraction=fraction)
     for day, amount in incurred:
-        indexed = indexed + amount * indexation_factor(day, event_date, method=method)
+        indexed = indexed + amount * indexation_factor(
+            day, event_date, method=method, fraction=fraction)
     return indexed

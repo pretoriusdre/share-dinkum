@@ -4,6 +4,24 @@ All notable changes to Share Dinkum are recorded here.
 
 To upgrade, stop the server and run `uv run update.py` (`uv run update` before 0.6.1).
 
+## Unreleased
+
+### Changed
+
+- **The 2027 rules for time abroad now follow Treasury Laws Amendment (Tax Reform No. 3) Bill
+  2026**, passed by both Houses in November 2026. This changes figures only with **Model 2027
+  regime** on, for sales from 1 July 2027, where the residency history has foreign, temporary or
+  undeclared days, or the portfolio is a trust.
+  - A holding bought before 1 July 2027 is split there if you were an Australian resident at any
+    time while holding it (s112-155). Before, any time abroad after 8 May 2012 stopped the split.
+  - The gain to 30 June 2027 keeps the discount, reduced for time abroad up to that day only.
+  - A gain made from 1 July 2027 gets no discount (s115-115(1A)). The warning that this was
+    unsettled is gone.
+  - Indexation is for the share of days resident, from 1 July 2027 or the purchase to the sale
+    (s960-275(1E)). Before, one day abroad removed it.
+  - A day with no residency declared counts as not resident, and the figure is marked not final.
+  - A trust portfolio is split and indexed whatever the residency history (s112-165).
+
 ## 0.9.0 - 2026-11-20
 
 ### Added
