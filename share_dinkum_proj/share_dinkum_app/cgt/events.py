@@ -67,6 +67,15 @@ def _within_ess_30_days(buy: 'Buy', sale_date: date) -> bool:
 PENDING_NO_PRICE = 'No current price for {instrument}, so its value is unknown.'
 PENDING_NO_RATE = 'No exchange rate from {currency} to {account_currency}, so its value is unknown.'
 
+#: Why a holding kept through a return to Australian residency is not final.
+PENDING_RETURNED = (
+    'Held on {day:%d %B %Y}, when you became an Australian resident, which this figure does not '
+    'allow for, so it is not final. Unless it was then taxable Australian property, or an employee '
+    'share scheme interest the rule excepts, it is taken to be acquired that day at its market value '
+    '(s855-45, or s768-955 after temporary residency). That changes the cost base, the discount and '
+    'the 12-month rule.'
+)
+
 #: TAP status values, re-exported from cgt.tap for reports.
 TAP = tap_module.TAP
 NTAP = tap_module.NTAP
@@ -333,21 +342,52 @@ def _events_from_allocation(allocation: 'SellAllocation', account: 'Account | No
     )
 
     if sell.exercise_id is not None:
-        return _exercise_events(whole, allocation, account=account, declared=declared)
-    if _within_ess_30_days(buy, sell.date):
+        events = _exercise_events(whole, allocation, account=account, declared=declared)
+        # s855-45(4)(b) leaves start-up options as they were on a return to residency.
+        if sell.exercise is not None and sell.exercise.cost_base_basis == CostBaseBasis.START_UP:
+            return events
+    elif _within_ess_30_days(buy, sell.date):
         return [replace(whole, is_disregarded=True, disregard_reason=REASON_ESS_30_DAYS)]
-
-    # Two gates, and only one of them is a setting. The account's is read here rather than
-    # from a module constant, which is what makes it something a person can actually change.
-    if sell.date < CGT_CUTOVER_DATE or not models_2027_regime(account):
+    elif sell.date < CGT_CUTOVER_DATE or not models_2027_regime(account):
+        # Two gates, and only one of them is a setting. The account's is read here rather than
+        # from a module constant, which is what makes it something a person can actually change.
         # The legal gate and the rollout gate. The first is permanent: a CGT event before
         # 1 July 2027 is governed by the old regime whatever this application later learns.
         # The second is a safety switch, and it is inert in practice for as long as no
         # disposal can have happened after the cutover.
-        return [whole]
+        events = [whole]
+    else:
+        events = _apply_cutover(whole, parcel, quantity, sell.date, sell.instrument, account=account,
+                                declared=declared)
 
-    return _apply_cutover(whole, parcel, quantity, sell.date, sell.instrument, account=account,
-                          declared=declared)
+    returned = _pending_return(account, buy, sell.instrument, sell.date, declared=declared)
+    return [_with_pending(event, returned) for event in events]
+
+
+def _pending_return(account: 'Account | None', buy: 'Buy', instrument: 'Instrument', held_until: date,
+                    declared: residency_module.Periods | None = None) -> str | None:
+    """Why a holding kept through a return to Australian residency is not final, or None.
+
+    s855-45, and s768-955 on ceasing to be a temporary resident, take an asset owned just before
+    and not then taxable Australian property to be acquired that day at its market value. That is
+    not modelled. The options exercised into shares count too, as their cost went into the shares'.
+    """
+    if declared is None:
+        declared = residency_module.periods(account)
+    arrivals = [day for day, purpose in cutover_module.deemed_reset_dates(account, declared)
+                if purpose == cutover_module.PURPOSE_ARRIVAL]
+    if not arrivals:
+        return None
+    holdings = [(instrument, buy.acquired_for_cgt, held_until)]
+    if (buy.exercise is not None and buy.option_buy is not None
+            and buy.exercise.cost_base_basis == CostBaseBasis.ROLLOVER):
+        holdings.append((buy.option_buy.instrument, buy.option_buy.date, buy.acquired_for_cgt))
+    reached = [
+        day for day in arrivals for held, acquired, until in holdings
+        if acquired < day <= until and tap_module.parcel_tap_status(
+            account, held, acquired, day - timedelta(days=1), declared=declared) == tap_module.NTAP
+    ]
+    return PENDING_RETURNED.format(day=max(reached)) if reached else None
 
 
 def _exercise_events(whole: CGTEvent, allocation: 'SellAllocation', account: 'Account | None' = None,
@@ -555,18 +595,21 @@ def _outcome(proceeds: Money, indexed_cost_base: Money, plain_cost_base: Money) 
     return zero, proceeds
 
 
-def _discount_ends(account: 'Account | None', declared: residency_module.Periods | None) -> bool:
-    """Whether a gain made from 1 July 2027 gets no discount (s115-100(f), s115-115(1A)).
+def _discount_ends(account: 'Account | None', acquired: date,
+                   declared: residency_module.Periods | None) -> bool:
+    """Whether a whole gain made from 1 July 2027 gets no discount (s115-100(f), s115-115(1A)).
 
-    A trust's, or an individual's with residency declared. A complying super fund keeps its
-    third. With no residency declared an individual's figure is left under the earlier rules,
-    which the schedule says.
+    A trust's or an individual's, whatever their residency, as no status gives one. A complying
+    super fund keeps its third. The exception is an individual's holding from before the cutover
+    with no residency declared at all: it is not split, so it stays under the earlier rules.
     """
     taxpayer_type = discount_module.taxpayer_type_of(account)
     if taxpayer_type == TaxpayerType.TRUST:
         return True
     if taxpayer_type in (TaxpayerType.COMPANY, TaxpayerType.SMSF):
         return False
+    if acquired >= CGT_CUTOVER_DATE:
+        return True
     if declared is None:
         declared = residency_module.periods(account)
     return bool(declared)
@@ -591,7 +634,7 @@ def _single_post_cutover_event(whole: CGTEvent, buy: 'Buy', sale_date: date, ins
     the one for the rest of the cost base.
     """
     category = _gain_category(instrument)
-    if _discount_ends(account, declared):
+    if _discount_ends(account, buy.acquired_for_cgt, declared):
         whole = replace(whole, method=METHOD_OTHER, discount_percentage=Decimal('0'))
     # A sale straddling the cutover is explained by `reason` instead.
     gap = None
@@ -631,7 +674,7 @@ def _single_post_cutover_event(whole: CGTEvent, buy: 'Buy', sale_date: date, ins
 PENDING_UNDECLARED_INDEXATION = (
     'Bought from 1 July 2027, and residency is not declared for every day held, so this figure '
     'is not final. Indexation is for the share of days resident (s960-275(1E)), and the '
-    'undeclared days are not counted as resident. Fill the gap in the residency history to '
+    'undeclared days are not counted as resident. Declare residency for every day held to '
     'settle it.'
 )
 
@@ -658,8 +701,6 @@ def _indexation_turns_on_gap(account: 'Account | None', buy: 'Buy', sale_date: d
         return False
     if declared is None:
         declared = residency_module.periods(account)
-    if not declared:
-        return False
     # The s960-275(1D) period, which start-up shares may begin at their grant (s112-190).
     testing_from = max(CGT_CUTOVER_DATE, buy.discount_counted_from)
     return residency_module.undeclared_days(account, testing_from, sale_date, declared=declared) > 0
@@ -887,9 +928,11 @@ def statement_currency_problem(statement: 'AttributionStatement', account: 'Acco
 def _attributed_discount_percentage(account: 'Account | None', declared: residency_module.Periods | None) -> Decimal:
     """The taxpayer type's flat discount rate, not apportioned for residency.
 
-    s115-105 apportions over the trust's ownership period, which the statement does not
-    disclose. This only matters for a foreign resident's TAP gains; NTAP ones are
-    disregarded (s855-40(2)).
+    s115-110 apportions over a period the statement does not disclose. That matters for a foreign
+    resident's TAP gains (NTAP ones are disregarded, s855-40(2)) and for anyone who has lived
+    abroad. From 1 July 2027 only some of these keep a discount (s115-115(1A)), a gain the trust
+    deferred from 30 June 2027 among them, and the statement does not say which. The schedule
+    warns a foreign or temporary resident.
     """
     return discount_module.base_rate(account)
 
@@ -1130,8 +1173,12 @@ def _unrealised_events_of(parcel: 'Parcel', quantity: Decimal, as_at: date, fisc
     # row already says why.
     if (proceeds is None or as_at < CGT_CUTOVER_DATE or not models_2027_regime(account)
             or disregard_reason == REASON_ESS_30_DAYS):
-        return [whole]
-    return _apply_cutover(whole, parcel, quantity, as_at, instrument, account=account, declared=declared)
+        events = [whole]
+    else:
+        events = _apply_cutover(
+            whole, parcel, quantity, as_at, instrument, account=account, declared=declared)
+    returned = _pending_return(account, buy, instrument, as_at, declared=declared)
+    return [_with_pending(event, returned) for event in events]
 
 
 def discount_eligible_from(event: CGTEvent, account: 'Account | None' = None,
@@ -1147,6 +1194,6 @@ def discount_eligible_from(event: CGTEvent, account: 'Account | None' = None,
     if event.purchase_date is None or event.slice == SLICE_POST_CUTOVER or event.indexation_factor is not None:
         return None
     if (account is not None and event.slice == SLICE_WHOLE and event.regime == REGIME_POST_CUTOVER
-            and models_2027_regime(account) and _discount_ends(account, declared)):
+            and models_2027_regime(account) and _discount_ends(account, event.purchase_date, declared)):
         return None
     return discount_module.twelve_month_anniversary(event.purchase_date) + timedelta(days=1)

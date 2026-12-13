@@ -1,8 +1,9 @@
 """The account holder's residency history, and day counting over it.
 
 Used for discount apportionment (s115-105, s115-115), disregarding gains (s855-10) and
-indexation (s960-275(1D)). With no periods declared the basis is `LEGACY`: the flat discount,
-reported as an assumption. Declaring periods switches it to `DIVISION_115`.
+indexation (s960-275(1D)). With no periods declared the basis is `LEGACY`: an Australian resident
+throughout is assumed, and reported as an assumption. Declaring periods switches it to
+`DIVISION_115`.
 """
 
 from datetime import date, timedelta
@@ -24,7 +25,7 @@ TEMPORARY = ResidencyStatus.TEMPORARY
 #: Residency has been declared, so Division 115 apportionment applies.
 BASIS_DIVISION_115 = CGTBasis.DIVISION_115
 
-#: Residency has not been declared. The flat rate is applied and flagged as an assumption.
+#: Residency has not been declared. A resident is assumed and flagged as an assumption.
 BASIS_LEGACY = CGTBasis.LEGACY
 
 #: Days abroad on or before this date do not reduce the discount (s115-115).

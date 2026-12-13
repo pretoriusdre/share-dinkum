@@ -146,12 +146,15 @@ def _tax_settings_warning(account: Account | None) -> str | None:
             f'Residency history for {account.description} has holes, so some gains cannot '
             f'be characterised: ' + ' '.join(problems)
         )
+    assumed = 'an Australian resident throughout'
+    if account.taxpayer_type == TaxpayerType.UNDECLARED:
+        assumed = ('an Australian resident individual holding throughout, and a flat 50% discount '
+                   'on sales before 1 July 2027')
     return (
-        f'Capital gains for {account.description} assume an Australian resident individual '
-        f'holding throughout, and a flat 50% discount. You have not told it '
-        f'{" or ".join(missing)}. If that assumption is right, saying so changes no figure; '
-        f'if it is wrong, every discounted gain is wrong. Set it on the account, and add '
-        f'your residency periods.'
+        f'Capital gains for {account.description} assume {assumed}. You have not told it '
+        f'{" or ".join(missing)}. If that assumption is right, saying so changes no figure for '
+        f'sales before 1 July 2027; if it is wrong, discounted gains may be wrong. Set it on the '
+        f'account, and add your residency periods.'
     )
 
 
@@ -705,8 +708,8 @@ def capture_snapshot_view(request: HttpRequest) -> HttpResponse:
 
     names = ', '.join(fiscal_year.name or '' for fiscal_year in recorded)
     note = (
-        ' These assume an Australian resident throughout and a flat 50% discount, because '
-        'residency has not been declared.'
+        ' These assume an Australian resident throughout, with no discount reduced for time '
+        'abroad, because residency has not been declared.'
         if basis == cgt.BASIS_LEGACY else ''
     )
     messages.success(

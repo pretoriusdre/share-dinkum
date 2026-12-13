@@ -429,8 +429,8 @@ def _warnings(account: 'Account', live_events: list[events_module.CGTEvent],
     if residency.basis(account) == residency.BASIS_LEGACY:
         warnings.append(
             'Residency has not been declared, so every gain here assumes an Australian '
-            'resident throughout and a flat 50% discount (s115-105 and s115-115 are not '
-            'applied).')
+            'resident throughout: none is disregarded, and no discount is reduced for time '
+            'abroad (s115-105 and s115-115 are not applied).')
     else:
         warnings.extend(residency.coverage_problems(account))
 
@@ -492,6 +492,20 @@ def _warnings(account: 'Account', live_events: list[events_module.CGTEvent],
         warnings.append(
             'These trust statements do not reconcile against themselves, so their attributed '
             f'gains are shown but should not be relied on: {", ".join(unreconciled)}.')
+
+    attributed_abroad = sorted({
+        e.instrument for e in live_events
+        if e.source == events_module.SOURCE_ATTRIBUTION
+        and e.regime == events_module.REGIME_POST_CUTOVER
+        and (e.discount_percentage or 0) > 0
+        and e.residency_status in (residency.FOREIGN, residency.TEMPORARY)})
+    if attributed_abroad:
+        warnings.append(
+            'These trust gains keep the whole discount although you were a foreign or temporary '
+            'resident at the year end. A gain made from 1 July 2027 has none (s115-115(1A)). One '
+            'the trust deferred from 30 June 2027 may keep one, reduced for time abroad (s115-110). '
+            'The statement says neither which it is nor how long the trust held the asset, so take '
+            f'advice before relying on these figures: {", ".join(attributed_abroad)}.')
 
     unallocated = _sales_not_fully_allocated(account, year_name)
     if unallocated:

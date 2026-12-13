@@ -47,7 +47,7 @@ class Command(BaseCommand):
         if basis == cgt.BASIS_LEGACY:
             self.stdout.write(
                 '  Residency is not declared, so these figures assume an Australian resident '
-                'throughout and a flat 50% discount. They are recorded as such.')
+                'throughout, with no discount reduced for time abroad. They are recorded as such.')
 
         recorded = 0
         for fiscal_year in years:

@@ -73,16 +73,15 @@ def deemed_sale_applies(account: 'Account | None', acquisition_date: date | None
     taxpayer_type = discount_module.taxpayer_type_of(account)
     if taxpayer_type == TaxpayerType.TRUST:
         return True, None
+    if taxpayer_type in (TaxpayerType.COMPANY, TaxpayerType.SMSF):
+        # s112-155 is for individuals and works by preserving a discount entitlement. An
+        # entity that never had the 50% discount has nothing to preserve.
+        return False, None
 
     if declared is None:
         declared = residency.periods(account)
     if not declared:
         return False, PENDING_UNDECLARED_RESIDENCY
-
-    if taxpayer_type in (TaxpayerType.COMPANY, TaxpayerType.SMSF):
-        # s112-155 is for individuals and works by preserving a discount entitlement. An
-        # entity that never had the 50% discount has nothing to preserve.
-        return False, None
 
     counts = residency.days_by_status(
         account, testing_from or acquisition_date, event_date, declared=declared)

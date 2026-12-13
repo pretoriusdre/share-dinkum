@@ -4,11 +4,14 @@ Known gaps and work not yet done. What has been fixed is in `CHANGELOG.md`.
 
 #### Waiting on advice
 
-- **Does a discount apportioned under s115-105 and s115-115 survive 1 July 2027?** Act No. 49
-  of 2026 leaves those sections unamended, but new s115-100(f) sets 0% where no other
-  paragraph applies. The app applies the apportioned discount and the CGT schedule warns
-  (`cgt/schedule.py`, `_s115_105_applies`). If the answer is 0%, `discount_percentage` should
-  return 0 for events from 1 July 2027 where s115-105 applies.
+- **Are shares from start-up options split at 1 July 2027 from the grant?** s112-190 applies to
+  all of s112-155(1), so the ownership period in (1)(c) may start with the options. The app uses
+  the grant only for the residency tests (`cgt/cutover.py`, `deemed_sale_applies`), and how a
+  split would fit with the options' own deemed sale is unclear. Check the Explanatory
+  Memorandum of the Bill as introduced and passed.
+- **Does the sale day count in the s112-155(1)(d) and s960-275(1D) periods?** They end "just
+  before" the CGT event. The app counts the day, so someone resident only from the sale date is
+  treated as resident while holding.
 - **Is an AMIT cost base increase indexed?** It depends on whether s114-15(2) reaches an
   increase to the total cost base. The app indexes it from the quarter it is made; set
   `CGT_INDEX_COST_BASE_INCREASES = False` in `constants.py` to add it at face value instead.
@@ -16,19 +19,21 @@ Known gaps and work not yet done. What has been fixed is in `CHANGELOG.md`.
 
 #### Tax figures
 
-- **A post-2027 acquisition with undeclared residency days keeps the pre-2027 treatment** (an
-  apportioned discount, no indexation), flagged as a draft (`PENDING_UNDECLARED_INDEXATION`). The
-  right figure depends on what the missing days were: resident gives indexation and no discount;
-  foreign or temporary follows the s115-105 question above. Filling the history settles it. The
-  post-2027 part of a sale split at 1 July 2027 is not indexed while such a gap exists, and is
-  flagged the same way (`PENDING_UNDECLARED_SPLIT_INDEXATION`).
+- **The market value cost base on becoming a resident is not worked out** (s855-45, and s768-955
+  after temporary residency). Sales of what was held then, and not taxable Australian property,
+  are marked not final (`PENDING_RETURNED`). Modelling it moves the acquisition date for the cost
+  base, the discount, the 12-month rule, indexation and the 2027 split. Valuations for the day can
+  be recorded, but nothing reads them.
 - **Not implemented, and not flagged on the schedule:** CGT event I1 on departure without an
-  s104-165(2) election, the s855-45 market value cost base on becoming a resident, and the
-  pre-CGT exemption. Valuations for the first two can be recorded, but nothing reads them, so
-  someone who returns to Australia gets no warning.
-- **Trust gains have no loss-order category from 1 July 2027** (waiting on which s102-6 category
-  the Bill gives an attributed trust gain), so they absorb losses after
-  every categorised gain (`cgt/events.py`, `_attribution_events`).
+  s104-165(2) election, and the pre-CGT exemption. A departure's valuations can be recorded, but
+  nothing reads them.
+- **A trust's discounted gain is not apportioned for time abroad** (s115-110), since a statement
+  does not give the period. It keeps the whole discount. The schedule warns only a foreign or
+  temporary resident, and only from 1 July 2027, so someone since returned is not told.
+- **Trust gains have no loss-order category from 1 July 2027**, so they absorb losses after
+  every categorised gain (`cgt/events.py`, `_attribution_events`). The Bill as passed gives one (a
+  gain the trust deferred from 30 June 2027 is a deferred gain, s102-6(5)), but a statement's
+  components do not say which part that is.
 
 #### Reports
 

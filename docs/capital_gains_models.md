@@ -43,15 +43,16 @@ The CGT discount is not a flat 50%. Sections 115-105 and 115-115 reduce it in pr
 the days you spent as a foreign or temporary resident after 8 May 2012. Without this the
 application cannot work out the right discount for anyone who has lived abroad.
 
-From 1 July 2027 it also decides three things: whether a holding is split at that date (you were
-resident at some time while holding it, s112-155), how much indexation applies after it (the share
-of days you were resident, s960-275(1E)), and that a gain made from then has no discount
-(s115-115(1A)). A trust's split and indexation do not depend on it.
+From 1 July 2027 it also decides whether a holding is split at that date (you were resident at
+some time while holding it, s112-155) and how much indexation applies after it (the share of days
+you were resident, s960-275(1E)). A trust's split and indexation do not depend on it. A gain made
+from then has no discount, whatever your residency.
 
 **If you have always lived in Australia, add one row — Resident, starting on or before your
-earliest purchase, no end date — and every figure stays exactly as it is.** Resident days
-equal total days, so the apportionment cancels out. It costs you nothing and it turns the
-warning off.
+earliest purchase, no end date.** Every figure for a sale before 1 July 2027 stays exactly as it
+is, since resident days equal total days and the apportionment cancels out, and it turns the
+warning off. From that date, with the 2027 regime on, it is what lets a holding be split and its
+cost base indexed.
 
 If you have lived abroad, add a row per period. The history has to be continuous and reach
 back to your first purchase: a gap is refused, because a parcel bought inside one has no
@@ -215,7 +216,7 @@ To value some other day, give it: `--date 2021-07-01 --purpose DEPARTURE`.
 
 The same model can hold values for three other deemed disposals: leaving Australia
 (s104-165), arriving (s855-45), and pre-CGT assets (s112-175). These can be recorded, but no
-calculation uses them yet.
+calculation uses them yet. A sale of anything held when you became a resident is marked not final.
 
 ---
 

@@ -5771,6 +5771,15 @@ class TaxSettingsBannerTests(TransactionTestCase):
         self.assertIsNotNone(warning)
         self.assertIn('flat 50%', warning)
 
+    def test_a_trust_with_no_residency_is_told_no_discount_rate(self):
+        account = create_golden_master_portfolio()['account']
+        account.taxpayer_type = 'TRUST'
+        account.save()
+        warning = self._warning(account)
+        self.assertIn('where you were tax resident', warning)
+        self.assertNotIn('50%', warning)
+        self.assertNotIn('individual', warning)
+
     def test_declaring_everything_silences_it(self):
         account = create_golden_master_portfolio()['account']
         account.taxpayer_type = 'INDIVIDUAL'
@@ -6282,7 +6291,8 @@ class PostCutoverUndeclaredGapTests(TransactionTestCase):
 
         self.assertEqual(event.indexation_factor, Decimal('1.141'))
         self.assertEqual(event.discount_percentage, Decimal('0'))
-        self.assertIsNone(event.pending_reason)
+        # Nothing is undeclared, but the parcel was held on coming back, which s855-45 reaches.
+        self.assertEqual(event.pending_reason, cgt.events.PENDING_RETURNED.format(day=date(2028, 4, 1)))
 
     def test_resident_every_day_is_indexed(self):
         declare(self.account, 'RESIDENT', date(2010, 1, 1))
@@ -6472,8 +6482,10 @@ class MixedResidencyCutoverTests(TransactionTestCase):
         deferred, post = cgt.disposal_events(self.account)
         self.assertEqual(deferred.slice, cgt.events.SLICE_PRE_CUTOVER)
         self.assertEqual(post.slice, cgt.events.SLICE_POST_CUTOVER)
-        self.assertIsNone(deferred.pending_reason)
-        self.assertIsNone(post.pending_reason)
+        # Bought abroad and held on returning, so s855-45 applies, which is not modelled.
+        returned = cgt.events.PENDING_RETURNED.format(day=date(2021, 1, 1))
+        self.assertEqual(deferred.pending_reason, returned)
+        self.assertEqual(post.pending_reason, returned)
 
     def test_the_deferred_discount_is_apportioned_to_30_june_2027(self):
         deferred, _post = cgt.disposal_events(self.account)
@@ -6546,6 +6558,210 @@ class MixedResidencyCutoverTests(TransactionTestCase):
         self.assertEqual(event.indexation_factor, Decimal('1.100'))
         # 10,019.95 x 1.100 - 500 x 1.023.
         self.assertEqual(event.cost_base, Money(Decimal('10510.445'), 'AUD'))
+
+
+class ReturnToResidencyTests(TransactionTestCase):
+    """s855-45 and s768-955 are not modelled, so a sale of something held through a return to
+    residency, and not then taxable Australian property, is marked not final."""
+
+    #: Abroad when the parcel was bought on 15 January 2020, and back from 2021.
+    BOUGHT_ABROAD = (('FOREIGN', date(2015, 1, 1), date(2020, 12, 31), None),
+                     ('RESIDENT', date(2021, 1, 1), None, None))
+    RETURNED = cgt.events.PENDING_RETURNED.format(day=date(2021, 1, 1))
+
+    def _account(self, *periods, override=None, **kwargs):
+        data = create_cutover_portfolio(**kwargs)
+        for status, start, end, i1 in periods:
+            declare(data['account'], status, start, end, i1=i1)
+        data['instrument'].is_taxable_australian_property_override = override
+        data['instrument'].save()
+        return enable_2027_regime(self, data['account'])
+
+    def _reasons(self, account):
+        return [event.pending_reason for event in cgt.disposal_events(account)]
+
+    def test_both_parts_of_a_split_sale_are_flagged_and_the_year_is_a_draft(self):
+        account = self._account(*self.BOUGHT_ABROAD)
+
+        self.assertEqual(self._reasons(account), [self.RETURNED, self.RETURNED])
+        schedule = cgt.build_schedule(account, 'FY2028/29')
+        self.assertIn(self.RETURNED, schedule.warnings)
+
+    def test_a_sale_before_the_cutover_is_flagged_too(self):
+        account = self._account(*self.BOUGHT_ABROAD, sell_date=date(2024, 8, 20))
+        self.assertEqual(self._reasons(account), [self.RETURNED])
+
+    def test_ceasing_to_be_a_temporary_resident_is_flagged_too(self):
+        """s768-955."""
+        account = self._account(
+            ('TEMPORARY', date(2015, 1, 1), date(2020, 12, 31), None),
+            ('RESIDENT', date(2021, 1, 1), None, None))
+        self.assertEqual(self._reasons(account), [self.RETURNED, self.RETURNED])
+
+    def test_a_parcel_bought_after_the_return_is_not(self):
+        account = self._account(
+            ('FOREIGN', date(2015, 1, 1), date(2019, 12, 31), None),
+            ('RESIDENT', date(2020, 1, 1), None, None))
+        self.assertEqual(self._reasons(account), [None, None])
+
+    def test_a_parcel_held_on_leaving_with_the_election_is_not(self):
+        """Deemed taxable Australian property until the return (s104-165(3)), so s855-45 passes it by."""
+        account = self._account(
+            ('RESIDENT', date(2010, 1, 1), date(2020, 6, 30), None),
+            ('FOREIGN', date(2020, 7, 1), date(2021, 12, 31), True),
+            ('RESIDENT', date(2022, 1, 1), None, None))
+        self.assertEqual(self._reasons(account), [None, None])
+
+    def test_a_parcel_held_on_leaving_without_the_election_is(self):
+        account = self._account(
+            ('RESIDENT', date(2010, 1, 1), date(2020, 6, 30), None),
+            ('FOREIGN', date(2020, 7, 1), date(2021, 12, 31), False),
+            ('RESIDENT', date(2022, 1, 1), None, None))
+        returned = cgt.events.PENDING_RETURNED.format(day=date(2022, 1, 1))
+        self.assertEqual(self._reasons(account), [returned, returned])
+
+    def test_taxable_australian_property_is_not(self):
+        account = self._account(*self.BOUGHT_ABROAD, override=True)
+        self.assertEqual(self._reasons(account), [None, None])
+
+    def test_a_parcel_still_held_is_flagged(self):
+        account = self._account(*self.BOUGHT_ABROAD)
+        Buy.objects.create(
+            account=account, instrument=Instrument.objects.get(account=account, name='CUT'),
+            date=date(2020, 2, 1), quantity=Decimal('10'), unit_price=Money(Decimal('10'), 'AUD'),
+            total_brokerage=Money(Decimal('0'), 'AUD'))
+
+        events = cgt.unrealised_events(account, as_at=date(2026, 1, 15))
+
+        self.assertEqual(len(events), 1)
+        self.assertIn(self.RETURNED, events[0].pending_reason)
+
+
+class NoResidencyAfterCutoverTests(TransactionTestCase):
+    """With no residency declared, a gain made from 1 July 2027 still has no discount (s115-100(f)),
+    as no residency status gives one. Indexation turns on residency, so it is not given."""
+
+    def setUp(self):
+        load_test_cpi()
+        self.account = create_account()
+        self.account.taxpayer_type = 'INDIVIDUAL'
+        enable_2027_regime(self)
+        self.instrument = create_instrument(account=self.account, name='UND')
+
+    def buy(self, bought):
+        Buy.objects.create(account=self.account, instrument=self.instrument, date=bought,
+                           quantity=Decimal('100'), unit_price=Money(Decimal('10'), 'AUD'),
+                           total_brokerage=Money(Decimal('0'), 'AUD'))
+
+    def event_for(self, bought, sold):
+        self.buy(bought)
+        Sell.objects.create(account=self.account, instrument=self.instrument, date=sold,
+                            quantity=Decimal('100'), unit_price=Money(Decimal('15'), 'AUD'),
+                            total_brokerage=Money(Decimal('0'), 'AUD'), strategy='FIFO')
+        [event] = cgt.disposal_events(self.account)
+        return event
+
+    def test_the_full_gain_is_taxed_and_the_row_is_not_final(self):
+        event = self.event_for(date(2027, 9, 1), date(2029, 1, 15))
+
+        self.assertEqual(event.discount_percentage, Decimal('0'))
+        self.assertEqual(event.method, cgt.events.METHOD_OTHER)
+        self.assertIsNone(event.indexation_factor)
+        self.assertEqual(event.pending_reason, cgt.events.PENDING_UNDECLARED_INDEXATION)
+        schedule = cgt.build_schedule(self.account, 'FY2028/29')
+        self.assertEqual(schedule.net_capital_gain, Money(Decimal('500'), 'AUD'))
+
+    def test_a_short_hold_is_final(self):
+        """Neither indexed nor discounted whatever the residency."""
+        event = self.event_for(date(2027, 9, 1), date(2028, 3, 1))
+        self.assertEqual(event.discount_percentage, Decimal('0'))
+        self.assertIsNone(event.pending_reason)
+
+    def test_a_holding_across_the_cutover_keeps_the_earlier_rules(self):
+        event = self.event_for(date(2020, 1, 15), date(2028, 8, 20))
+        self.assertEqual(event.discount_percentage, Decimal('0.5'))
+        self.assertEqual(event.pending_reason, cgt.cutover.PENDING_UNDECLARED_RESIDENCY)
+
+    def test_a_super_fund_keeps_its_third(self):
+        self.account.taxpayer_type = 'SMSF'
+        self.account.save()
+        event = self.event_for(date(2027, 9, 1), date(2029, 1, 15))
+        self.assertAlmostEqual(event.discount_percentage, Decimal(1) / Decimal(3))
+        self.assertIsNone(event.pending_reason)
+
+    def test_a_company_is_not_told_that_residency_decides_the_split(self):
+        """s112-155 is for individuals, so there is nothing to wait for."""
+        self.account.taxpayer_type = 'COMPANY'
+        self.account.save()
+        event = self.event_for(date(2020, 1, 15), date(2028, 8, 20))
+        self.assertIsNone(event.pending_reason)
+
+    def test_no_discount_date_is_shown_for_a_parcel_bought_after_the_cutover(self):
+        self.buy(date(2027, 9, 1))
+        self.instrument.current_unit_price = Decimal('15.0000')
+        self.instrument.save()
+
+        [event] = cgt.unrealised_events(self.account, as_at=date(2028, 3, 1))
+
+        self.assertIsNone(cgt.discount_eligible_from(event, account=self.account))
+
+    def test_a_parcel_held_across_the_cutover_keeps_its_discount_date(self):
+        self.buy(date(2027, 3, 1))
+        self.instrument.current_unit_price = Decimal('15.0000')
+        self.instrument.save()
+
+        [event] = cgt.unrealised_events(self.account, as_at=date(2027, 9, 1))
+
+        self.assertEqual(cgt.discount_eligible_from(event, account=self.account), date(2028, 3, 2))
+
+    def test_the_schedule_states_no_discount_rate(self):
+        """A trust is split and indexed with nothing declared, and a company has no discount."""
+        self.account.taxpayer_type = 'TRUST'
+        self.account.save()
+        self.event_for(date(2020, 1, 15), date(2028, 8, 20))
+
+        warnings = cgt.build_schedule(self.account, 'FY2028/29').warnings
+
+        [warning] = [w for w in warnings if w.startswith('Residency has not been declared')]
+        self.assertNotIn('50%', warning)
+
+
+class AttributionAfterCutoverWarningTests(TransactionTestCase):
+    """A trust statement's discounted gain keeps the whole discount from 1 July 2027, so a foreign
+    or temporary resident is warned that it may not."""
+
+    def setUp(self):
+        self.account = create_account()
+        self.account.taxpayer_type = 'INDIVIDUAL'
+        enable_2027_regime(self)
+        self.instrument = create_instrument(account=self.account, name='VGS')
+
+    def _warned(self, status, year_end=date(2029, 6, 30), component='DISCOUNTED_TAP'):
+        declare(self.account, status, date(2010, 1, 1))
+        statement = AttributionStatement.objects.create(
+            account=self.account, instrument=self.instrument, financial_year_end_date=year_end)
+        AttributionComponent.objects.create(
+            account=self.account, statement=statement, component=component,
+            amount=Money(Decimal('1000'), 'AUD'))
+        year = f'FY{year_end.year - 1}/{year_end.year % 100}'
+        warnings = cgt.build_schedule(self.account, year).warnings
+        return [w for w in warnings if w.startswith('These trust gains keep the whole discount')]
+
+    def test_a_foreign_resident_is_warned(self):
+        [warning] = self._warned('FOREIGN')
+        self.assertIn('VGS', warning)
+
+    def test_a_temporary_resident_is_warned(self):
+        self.assertTrue(self._warned('TEMPORARY'))
+
+    def test_a_resident_is_not(self):
+        self.assertFalse(self._warned('RESIDENT'))
+
+    def test_a_year_before_the_cutover_is_not(self):
+        self.assertFalse(self._warned('FOREIGN', year_end=date(2027, 6, 30)))
+
+    def test_a_disregarded_gain_is_not(self):
+        self.assertFalse(self._warned('FOREIGN', component='DISCOUNTED_NTAP'))
 
 
 class CutoverValuationTests(TransactionTestCase):
@@ -11357,6 +11573,31 @@ class OptionExercise2027Tests(OptionExerciseMixin, TransactionTestCase):
         [event] = cgt.disposal_events(self.account)
         self.assertEqual(event.pending_reason, cgt.cutover.PENDING_UNDECLARED_RESIDENCY)
         self.assertEqual(event.capital_gain, Money(Decimal('0'), 'AUD'))
+
+
+class ReturnWithOptionsTests(OptionExerciseMixin, TransactionTestCase):
+    """Options held through a return pass their cost on to the shares they are exercised into."""
+
+    def setUp(self):
+        super().setUp()
+        declare(self.account, 'FOREIGN', date(2015, 1, 1), date(2020, 12, 31))
+        declare(self.account, 'RESIDENT', date(2021, 1, 1))
+
+    def _share_sale(self, **exercise):
+        self.buy_options(day=date(2020, 1, 10), price='0', brokerage='0')
+        self.exercise(**exercise)
+        self.sell_shares()
+        [event] = cgt.disposal_events(self.account)
+        return event
+
+    def test_shares_from_options_held_on_returning_are_flagged(self):
+        event = self._share_sale()
+        self.assertEqual(event.pending_reason, cgt.events.PENDING_RETURNED.format(day=date(2021, 1, 1)))
+
+    def test_start_up_options_are_left_alone(self):
+        """s855-45(4)(b)."""
+        event = self._share_sale(cost_base_basis='START_UP')
+        self.assertIsNone(event.pending_reason)
 
 
 class OptionIntrinsicValueTests(OptionExerciseMixin, ImportWorkbookMixin, TransactionTestCase):

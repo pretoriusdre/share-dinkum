@@ -131,6 +131,9 @@ even if it is soon after the exercise. The CGT report shows that date as the pur
 1 July 2027 split and indexation still count from the exercise, though their residency tests count
 from when you received the options (s112-190).
 
+With **Model 2027 regime** on, a gain made from 1 July 2027 has no discount, so the grant date then
+matters only for gains to 30 June 2027.
+
 ### Options that lapse or are forfeited
 
 Close them with a **Sell** at 0 on the date. Options in a deferred scheme cost nothing, so that makes
