@@ -397,7 +397,6 @@ class CGTScheduleReport(BaseReport):
             'cgt_discount_applied': schedule.total_discount,
             'net_capital_gain': schedule.net_capital_gain,
             'losses_carried_forward': schedule.losses_carried_forward,
-            'minimum_tax_capital_gain_base': schedule.minimum_tax_capital_gain_base,
             'is_draft': schedule.is_draft,
             'warnings': list(schedule.warnings),
         }
@@ -450,7 +449,6 @@ def cgt_schedule_workbook(account: Account, output_path: str | Path, fiscal_year
             'cgt_discount_applied': _plain(summary['cgt_discount_applied']),
             'net_capital_gain': _plain(summary['net_capital_gain']),
             'losses_carried_forward': _plain(summary['losses_carried_forward']),
-            'minimum_tax_capital_gain_base': _plain(summary['minimum_tax_capital_gain_base']),
         })
 
         for _, row in report.generate().iterrows():

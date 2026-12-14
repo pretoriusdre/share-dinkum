@@ -6,7 +6,6 @@ ALL,,fiscal_year,
 ALL,,gross_gains,5998.8620 AUD
 ALL,,gross_losses,7.5592 AUD
 ALL,,losses_carried_forward,0.0000 AUD
-ALL,,minimum_tax_capital_gain_base,3119.93200 AUD
 ALL,,net_capital_gain,3119.93200 AUD
 ALL,,prior_year_losses_applied,0 AUD
 ALL,,total_discount,2871.37080 AUD
@@ -25,7 +24,6 @@ FY2016/17,,fiscal_year,FY2016/17
 FY2016/17,,gross_gains,40.9300 AUD
 FY2016/17,,gross_losses,0 AUD
 FY2016/17,,losses_carried_forward,0 AUD
-FY2016/17,,minimum_tax_capital_gain_base,23.53000 AUD
 FY2016/17,,net_capital_gain,23.53000 AUD
 FY2016/17,,prior_year_losses_applied,0 AUD
 FY2016/17,,total_discount,17.40000 AUD
@@ -43,7 +41,6 @@ FY2017/18,,fiscal_year,FY2017/18
 FY2017/18,,gross_gains,237.4000 AUD
 FY2017/18,,gross_losses,0 AUD
 FY2017/18,,losses_carried_forward,0 AUD
-FY2017/18,,minimum_tax_capital_gain_base,126.85000 AUD
 FY2017/18,,net_capital_gain,126.85000 AUD
 FY2017/18,,prior_year_losses_applied,0 AUD
 FY2017/18,,total_discount,110.55000 AUD
@@ -61,7 +58,6 @@ FY2018/19,,fiscal_year,FY2018/19
 FY2018/19,,gross_gains,1666.0004 AUD
 FY2018/19,,gross_losses,0 AUD
 FY2018/19,,losses_carried_forward,0 AUD
-FY2018/19,,minimum_tax_capital_gain_base,845.51020 AUD
 FY2018/19,,net_capital_gain,845.51020 AUD
 FY2018/19,,prior_year_losses_applied,0 AUD
 FY2018/19,,total_discount,820.49020 AUD
@@ -79,7 +75,6 @@ FY2019/20,,fiscal_year,FY2019/20
 FY2019/20,,gross_gains,1106.6495 AUD
 FY2019/20,,gross_losses,0 AUD
 FY2019/20,,losses_carried_forward,0 AUD
-FY2019/20,,minimum_tax_capital_gain_base,560.90475 AUD
 FY2019/20,,net_capital_gain,560.90475 AUD
 FY2019/20,,prior_year_losses_applied,0 AUD
 FY2019/20,,total_discount,545.74475 AUD
@@ -98,7 +93,6 @@ FY2021/22,,fiscal_year,FY2021/22
 FY2021/22,,gross_gains,467.2599 AUD
 FY2021/22,,gross_losses,0 AUD
 FY2021/22,,losses_carried_forward,0 AUD
-FY2021/22,,minimum_tax_capital_gain_base,244.63495 AUD
 FY2021/22,,net_capital_gain,244.63495 AUD
 FY2021/22,,prior_year_losses_applied,0 AUD
 FY2021/22,,total_discount,222.62495 AUD
@@ -117,7 +111,6 @@ FY2022/23,,fiscal_year,FY2022/23
 FY2022/23,,gross_gains,761.2900 AUD
 FY2022/23,,gross_losses,0 AUD
 FY2022/23,,losses_carried_forward,0 AUD
-FY2022/23,,minimum_tax_capital_gain_base,419.63000 AUD
 FY2022/23,,net_capital_gain,419.63000 AUD
 FY2022/23,,prior_year_losses_applied,0 AUD
 FY2022/23,,total_discount,341.66000 AUD
@@ -135,7 +128,6 @@ FY2023/24,,fiscal_year,FY2023/24
 FY2023/24,,gross_gains,920.7400 AUD
 FY2023/24,,gross_losses,0 AUD
 FY2023/24,,losses_carried_forward,0 AUD
-FY2023/24,,minimum_tax_capital_gain_base,480.67000 AUD
 FY2023/24,,net_capital_gain,480.67000 AUD
 FY2023/24,,prior_year_losses_applied,0 AUD
 FY2023/24,,total_discount,440.07000 AUD
@@ -153,7 +145,6 @@ FY2024/25,,fiscal_year,FY2024/25
 FY2024/25,,gross_gains,798.5922 AUD
 FY2024/25,,gross_losses,7.5592 AUD
 FY2024/25,,losses_carried_forward,0.0000 AUD
-FY2024/25,,minimum_tax_capital_gain_base,418.20210 AUD
 FY2024/25,,net_capital_gain,418.20210 AUD
 FY2024/25,,prior_year_losses_applied,0 AUD
 FY2024/25,,total_discount,372.83090 AUD

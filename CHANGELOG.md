@@ -6,6 +6,12 @@ To upgrade, stop the server and run `uv run update.py` (`uv run update` before 0
 
 ## Unreleased
 
+### Removed
+
+- **The `minimum_tax_capital_gain_base` column on the CGT report's Summary sheet.** It repeated the
+  net capital gain, so it showed amounts for years before the 30% minimum tax starts, and counted
+  gains the tax does not apply to.
+
 ### Changed
 
 - **The 2027 rules for time abroad now follow Treasury Laws Amendment (Tax Reform No. 3) Bill

@@ -34,6 +34,13 @@ Known gaps and work not yet done. What has been fixed is in `CHANGELOG.md`.
   every categorised gain (`cgt/events.py`, `_attribution_events`). The Bill as passed gives one (a
   gain the trust deferred from 30 June 2027 is a deferred gain, s102-6(5)), but a statement's
   components do not say which part that is.
+- **MIN_CGT and MAX_CGT ignore indexation from 1 July 2027.** They rank parcels by the gain after
+  the discount rule alone (`cgt/discount.py`, `apply_discount`), but the discount is gone for
+  growth after 30 June 2027. A parcel held over 12 months still ranks as half its gain, so the
+  strategy can take the wrong one.
+- **Two super fund rules for the Tax Reform No. 3 changes are not implemented:** choosing the
+  order capital losses are applied in (s102-35), and a complying fund's capital loss against gains
+  attributed to it by a trust (s295-500, whose method is set by legislative instrument).
 
 #### Reports
 

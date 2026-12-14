@@ -7109,8 +7109,6 @@ class CGTReportTests(TransactionTestCase):
         self.assertEqual(
             summary['total_current_year_capital_gains'].amount, Decimal('4414.8816'))
         self.assertEqual(summary['net_capital_gain'].amount, Decimal('2207.44080'))
-        self.assertEqual(
-            summary['minimum_tax_capital_gain_base'].amount, Decimal('2207.44080'))
 
 
 class LoadCPICommandTests(TestCase):

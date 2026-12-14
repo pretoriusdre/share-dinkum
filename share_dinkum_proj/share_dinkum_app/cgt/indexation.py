@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 #: s960-275: the factor is worked out to three decimal places, rounding up at five.
 _FACTOR_PRECISION = Decimal('0.001')
 
-#: The minimum factor, so deflation never shrinks a cost base (s960-275(4)).
+#: The minimum factor, so deflation never shrinks a cost base (s960-270(2)).
 _NO_INDEXATION = Decimal('1.000')
 
 #: All of the indexation: nothing apportioned away for residency.

@@ -65,8 +65,6 @@ class Schedule:
     total_discount: Money
     net_capital_gain: Money
     losses_carried_forward: Money
-    #: Division 119 minimum tax base: the net gain, before Division 30 and 31 deductions.
-    minimum_tax_capital_gain_base: Money
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -264,9 +262,6 @@ def build(account: 'Account', fiscal_year: 'FiscalYearRef', prior_year_losses: M
         total_discount=Money(total_discount, currency),
         net_capital_gain=Money(total_net, currency),
         losses_carried_forward=Money(carried_forward, currency),
-        # s119-5: the gains remaining after step 6. The Division 30 and 31 deductions that
-        # reduce it are not portfolio data, so this is the base and not the final figure.
-        minimum_tax_capital_gain_base=Money(total_net, currency),
         warnings=(_warnings(account, live, all_events, year_name, every_year=every_year)
                   if with_warnings else []),
     )
