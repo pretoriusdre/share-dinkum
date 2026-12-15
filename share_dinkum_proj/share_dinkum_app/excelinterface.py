@@ -8,6 +8,7 @@ from typing import IO, Any, cast
 
 from openpyxl import load_workbook, Workbook
 from openpyxl.worksheet.table import Table, TableStyleInfo
+from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.worksheet.cell_range import CellRange
 from openpyxl.styles import Alignment, NamedStyle, Font
@@ -439,7 +440,7 @@ class ExcelGen:
                     # Illegal unicode characters. 
                     val_to_print = re.sub(self.excel_illegal_characters_re, '', val_to_print)
 
-                    if val_to_print.startswith('=') and not val_to_print.startswith('=HYPERLINK'):
+                    if val_to_print.startswith('='):
                         # Append apostrophe before leading equals signs to prevent being interpreted as forumla
                         val_to_print = "'" + val_to_print
 
@@ -447,9 +448,6 @@ class ExcelGen:
                         cell.hyperlink = val_to_print
                         cell.style = "Hyperlink"
                 
-
-                    if val_to_print.startswith('=HYPERLINK'):
-                        cell.style = "Hyperlink"
 
                 cell.value = val_to_print
 
@@ -508,7 +506,7 @@ class ExcelGen:
             self.table_summary, columns=['sheet_name', 'table_name', 'description', 'num_records']
         )
         table_summary_df['sheet_name'] = table_summary_df['sheet_name'].apply(lambda x : f'{x:02}')
-        table_summary_df['link'] = table_summary_df['sheet_name'].apply(lambda x : f'=HYPERLINK("#\'{x}\'!A1", "{x}")')
+        table_summary_df['link'] = table_summary_df['sheet_name']
 
         if "_table_info" in self.wb:
             ws_to_remove = self.wb["_table_info"]
@@ -523,6 +521,14 @@ class ExcelGen:
             exclude_from_summary=True,
             column_descriptions=INDEX_COLUMN_HELP,
         )
+
+        # Link each entry to its sheet on the cell itself, so no formula is needed
+        ws = self.wb['Index']
+        link_col = list(table_summary_df.columns).index('link') + 1
+        for row in range(2, len(table_summary_df) + 2):
+            cell = ws.cell(row=row, column=link_col)
+            cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{cell.value}'!A1")
+            cell.style = 'Hyperlink'
 
 
     def _autofit_columns(self, ws: Worksheet, max_allowable: int = 80) -> None:

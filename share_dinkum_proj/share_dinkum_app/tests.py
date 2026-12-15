@@ -61,6 +61,7 @@ from share_dinkum_app.models import (
 from share_dinkum_app.utils.currency import add_currencies
 from share_dinkum_app.utils.filefield_operations import user_directory_path, process_filefield
 from share_dinkum_app.decorators import safe_property
+from share_dinkum_app.excelinterface import ExcelGen
 from share_dinkum_app.reports import (
     UnrealisedGainReport,
     CGTBasisChangeReport,
@@ -148,6 +149,25 @@ def create_exchange_rate(account, convert_from, convert_to, rate=Decimal('1.5'),
 # =============================================================================
 # Utils: currency
 # =============================================================================
+
+
+class ExcelGenLinkTests(SimpleTestCase):
+
+    def test_index_links_and_formula_text(self) -> None:
+        gen = ExcelGen()
+        gen.add_table(pd.DataFrame({'value': ['=HYPERLINK("http://example.com", "x")']}), table_name='Alpha')
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'links.xlsx')
+            gen.save(path)
+            wb = openpyxl.load_workbook(path)
+
+        index = wb['Index']
+        column = [cell.value for cell in index[1]].index('link') + 1
+        link = index.cell(row=2, column=column)
+        self.assertEqual(link.value, '01')
+        self.assertEqual(link.hyperlink.location, "'01'!A1")
+        # Text from a user is never written as a formula
+        self.assertEqual(wb['01']['A2'].data_type, 's')
 
 
 class AddCurrenciesTests(TestCase):
