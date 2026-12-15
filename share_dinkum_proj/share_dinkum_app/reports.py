@@ -473,37 +473,37 @@ def cgt_schedule_workbook(account: Account, output_path: str | Path, fiscal_year
     generator = excelinterface.ExcelGen(title='Capital Gains Tax Schedule')
     generator.add_table(
         cgt_return_schedule_frame(account, fiscal_years, reports, every_year),
-        table_name='ReturnSchedule', add_hyperlinks=False,
+        table_name='ReturnSchedule',
         description=('The ATO capital gains schedule as the form lays it out: one row per '
                      'label, one column per year, to be read across rather than assembled.'))
     generator.add_table(
-        pd.DataFrame(summaries), table_name='Summary', add_hyperlinks=False,
+        pd.DataFrame(summaries), table_name='Summary',
         description='The s102-5 figures a return asks for, one row per fiscal year.')
     generator.add_table(
-        pd.DataFrame(lines), table_name='ScheduleLines', add_hyperlinks=False,
+        pd.DataFrame(lines), table_name='ScheduleLines',
         description='Each s102-6 category, per year: gains, losses applied, discount, net.')
     generator.add_table(
-        events, table_name='Events', add_hyperlinks=False,
+        events, table_name='Events',
         description='Every capital gains event, with how it was characterised and why.')
     generator.add_table(
-        changes, table_name='ChangesSinceSnapshot', add_hyperlinks=False,
+        changes, table_name='ChangesSinceSnapshot',
         description=("What has moved since each year's capital gains snapshot: the latest one marked "
                      'lodged, or else the latest. A year total, or one event and one field, per row. '
                      'Empty if nothing moved or no snapshot has been taken.'))
     generator.add_table(
-        _flattened(unrealised.generate()), table_name='UnrealisedGains', add_hyperlinks=False,
+        _flattened(unrealised.generate()), table_name='UnrealisedGains',
         description=(f'Every parcel still held, as if sold on {unrealised.as_at.isoformat()} at the latest '
                      'price with no brokerage, and characterised as that sale would be, split at 1 July '
                      '2027 where a real sale would be. A guide to planning a sale; nothing here goes on '
                      'a return.'))
     generator.add_table(
-        unrealised.summary(), table_name='UnrealisedSummary', add_hyperlinks=False,
+        unrealised.summary(), table_name='UnrealisedSummary',
         description=('The unrealised gains by asset category. Losses are not netted against gains, so '
                      'the discount shown is the most a sale of everything could get. A parcel with no '
                      'price or exchange rate is left out, and listed on Warnings.'))
     generator.add_table(
         pd.DataFrame(warnings, columns=['fiscal_year', 'warning']),
-        table_name='Warnings', add_hyperlinks=False,
+        table_name='Warnings',
         description=('Why a year is still a draft. Empty means every year is final. "Unrealised" rows '
                      'are about the UnrealisedGains sheet and leave every year final.'))
     generator.save(output_path)
@@ -738,23 +738,23 @@ def income_workbook(account: Account, output_path: str | Path, fiscal_years: lis
 
     generator = excelinterface.ExcelGen(title='Australian Income Report')
     generator.add_table(
-        report.return_schedule(fiscal_years), table_name='ReturnSchedule', add_hyperlinks=False,
+        report.return_schedule(fiscal_years), table_name='ReturnSchedule',
         description=("The income section of an individual's return: one row per label, one column per "
                      'year. Capital gains are on the CGT report.'))
     generator.add_table(
-        payments, table_name='Payments', add_hyperlinks=False,
+        payments, table_name='Payments',
         description=('Every dividend and distribution, in the portfolio currency at the rate on the day it '
                      "was paid, with the residency it was paid under and whether it counts. A trust's "
                      'income counts through its annual statement, not its cash.'))
     generator.add_table(
-        trust_lines, table_name='TrustIncome', add_hyperlinks=False,
+        trust_lines, table_name='TrustIncome',
         description="The income lines of each trust's annual statement, and the label each goes on.")
     generator.add_table(
-        excluded, table_name='NonResident', add_hyperlinks=False,
+        excluded, table_name='NonResident',
         description=('Payments not counted: paid while a foreign resident, foreign income of a temporary '
                      'resident, or on a day no residency is declared for.'))
     generator.add_table(
-        pd.DataFrame(warnings, columns=['fiscal_year', 'warning']), table_name='Warnings', add_hyperlinks=False,
+        pd.DataFrame(warnings, columns=['fiscal_year', 'warning']), table_name='Warnings',
         description='Why a year is still a draft. Empty means every year is final.')
     generator.save(output_path)
     return output_path

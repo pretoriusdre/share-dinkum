@@ -335,7 +335,6 @@ class ExcelGen:
         width_map: dict[str, float] | None = None,
         format_map: dict[str, str] | None = None,
         exclude_from_summary: bool = False,
-        add_hyperlinks: bool = True,
         value_style_map: dict[Any, Any] | None = None,
         tab_color: str | None = None,
         column_descriptions: dict[str, str] | None = None,
